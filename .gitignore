@@ -48,3 +48,12 @@ htmlcov/
 # Folders
 Implementation_Topics
 ImplementationGuides
+_timings
+
+# Installation Folders and Files
+BUILD_EXE_README.md
+FIX_STARTUP_ASSETS.md
+build_exe.cmd
+build_exe.py
+packaging_windows
+dist

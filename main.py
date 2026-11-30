@@ -57,11 +57,11 @@ from ruff_implementation.diagnostics_model import (
     Position,
     SourceRange,
 )
+from ruff_implementation.provider_bridge import ProviderBridge
 from ruff_implementation.ruff_diagnostics_model import RuffSeverity
 from ruff_implementation.ruff_lsp_client import RuffLspClient
-from ruff_implementation.provider_bridge import ProviderBridge
-from ruff_implementation.spelling import SpellingProvider
 from ruff_implementation.ruff_lsp_controller import RuffLspController
+from ruff_implementation.spelling import SpellingProvider
 from side_bar_widgets.breadcrumbs import Breadcrumbs
 from side_bar_widgets.code_outline import CodeOutlineTree
 from side_bar_widgets.empty_states import EmptyState
@@ -101,7 +101,7 @@ PYTHON_SUFFIXES = frozenset({".py", ".pyw", ".pyi"})
 UTF8_BOM = b"\xef\xbb\xbf"
 
 def is_python_path(path: Path) -> bool:
-    """Return one canonical answer for every editor-mode desicion."""
+    """Return one canonical answer for every editor-mode decision."""
     return Path(path).suffix.lower() in PYTHON_SUFFIXES
 
 def disk_digest(path: Path) -> bytes:
@@ -1971,15 +1971,6 @@ class MainWindow(QMainWindow):
             editor.py_lexer = PyCustomLexer(editor, theme=theme_path, paper=paper)
             editor.setLexer(editor.py_lexer)
             editor._apply_theme_editor_style()
-
-            # QsciAPIs is bound to the lexer instance it was created with,
-            # so reattach a fresh one to the new lexer. The AutoCompleter
-            # thread repopulates the word list as soon as the user types.
-            from PyQt5.Qsci import QsciAPIs
-
-            if getattr(editor, "_api", None) is not None:
-                editor._api = QsciAPIs(editor.py_lexer)
-                editor.auto_completer.api = editor._api
 
         # BUGFIX (phantom strings after theme switches): setLexer() does NOT
         # reliably restyle the whole document - old style bytes from the

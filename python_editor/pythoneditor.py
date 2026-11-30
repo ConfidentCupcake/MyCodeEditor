@@ -5,12 +5,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt5.Qsci import QsciAPIs, QsciScintilla
+from PyQt5.Qsci import QsciScintilla
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QKeyEvent, QMouseEvent
 from PyQt5.QtWidgets import QToolTip
 
-from code_intelligence.autocompleter import AutoCompleter
+from code_intelligence.completion_controller import CompletionController
 from code_intelligence.definition_finder import DefinitionFinder
 from code_intelligence.documentation_popup import DocumentationPopup
 from code_intelligence.folding_controller import FoldingController
@@ -18,14 +18,11 @@ from code_intelligence.hover_helper import HoverHelper
 from code_intelligence.indentation_helper import indentation_for_new_line
 from code_intelligence.locations_panel import SourceLocation
 from code_intelligence.references_finder import ReferencesFinder
-from code_intelligence.signature_helper import SignatureHelper
 from code_intelligence.snippet_controller import SnippetController
 from python_editor.custompythonlexer import PyCustomLexer
 from ruff_implementation.ruff_diagnostics_view import RuffDiagnosticView
 from ruff_implementation.ruff_lsp_controller import RuffLspController
 from side_bar_widgets.editor_minimap import EditorMinimap
-
-SCI_AUTOCACTIVE = 2102
 
 # A Unicode Python identifier or dotted identifier chain at the end of the
 # text immediately before an opening parenthesis. ``[^\W\d]`` means a Unicode
@@ -54,18 +51,10 @@ class PythonEditor(QsciScintilla):
         self.full_path = self.path.absolute() if self.path else None
         self.is_python_file = is_python_file
         self.ruff_lsp = None
-        self._manual_completion_generation = None
 
         self._ruff_hover_active = False
         self._loading_text = False
         self._shutting_down = False
-        self._autocomplete_timer = QTimer(self)
-        self._autocomplete_timer.setSingleShot(True)
-        self._autocomplete_timer.setInterval(300)
-        self._autocomplete_timer.timeout.connect(self._trigger_autocomplete)
-
-        self._pending_line = 0
-        self._pending_index = 0
         self.cursorPositionChanged.connect(self._cursorPositionChanged)
 
         self.setUtf8(True)
@@ -94,7 +83,7 @@ class PythonEditor(QsciScintilla):
         )
         self.setEolVisibility(False)
 
-        self.setAutoCompletionSource(QsciScintilla.AcsAll)
+        self.setAutoCompletionSource(QsciScintilla.AcsNone)
         self.setAutoCompletionThreshold(2)
         self.setAutoCompletionCaseSensitivity(False)
         self.setAutoCompletionUseSingle(QsciScintilla.AcusNever)
@@ -117,15 +106,6 @@ class PythonEditor(QsciScintilla):
             self._ruff_hover_timer.setSingleShot(True)
             self._ruff_hover_timer.setInterval(150)
             self._ruff_hover_timer.timeout.connect(self._trigger_ruff_hover)
-            
-            # An owned timer can be stopped when Space/Enter dismisses help.
-            self._signature_timer = QTimer(self)
-            self._signature_timer.setSingleShot(True)
-            self._signature_timer.setInterval(50)
-            self._signature_timer.timeout.connect(self._trigger_signature_help)
-            self.signature_helper = SignatureHelper()
-            self.signature_helper.signature_ready.connect(self._on_signature_ready)
-            self.signature_helper.signature_empty.connect(self._on_signature_empty)
 
             self.hover_helper = HoverHelper()
             self.hover_helper.hover_info_ready.connect(self._on_hover_ready)
@@ -149,17 +129,9 @@ class PythonEditor(QsciScintilla):
                 self.py_lexer.editor_font())
 
             self.setMouseTracking(True)
-
             self._apply_theme_editor_style()
-
-            self._api = QsciAPIs(self.py_lexer)
-            self.auto_completer = AutoCompleter(
-                str(self.full_path) if self.full_path else None, self._api
-            )
-            self.auto_completer.completions_ready.connect(self._apply_completions)
-            self.auto_completer.error.connect(self._handle_completion_error)
-
             self.setLexer(self.py_lexer)
+            
         else:
             # No lexer in this mode yet (tab not converted): neutral defaults.
             # Once a lexer attaches, _apply_theme_editor_style takes over.
@@ -208,6 +180,12 @@ class PythonEditor(QsciScintilla):
         # A result computed from older buffer contents must never be displayed.
         self.textChanged.connect(self.references_finder.invalidate)
         
+        if self.is_python_file:
+            self.completion = CompletionController(self)
+            # Preserve MainWindow's Save As/rename and shutdown access point.
+            self.auto_completer = self.completion.worker
+            
+        
     def _apply_theme_editor_style(self):
         """
         Push the theme's editor-section styling onto this widget.
@@ -238,8 +216,12 @@ class PythonEditor(QsciScintilla):
         self.setMatchedBraceBackgroundColor(QColor("#2a2c30"))
         self.setUnmatchedBraceForegroundColor(QColor("#ffffff"))
         self.setUnmatchedBraceBackgroundColor(QColor("#8b2028"))
+        
+        
         if hasattr(self, "documentation_popup") and self.documentation_popup:
             self.documentation_popup.set_documentation_font(f)
+        if hasattr(self, "completion"):
+            self.completion.apply_theme()
 
     def _cancel_documentation(self):
         """Invalidate pending Jedi documentation after an explicit dismissal."""
@@ -395,24 +377,10 @@ class PythonEditor(QsciScintilla):
 
         self.beginUndoAction()
         try:
-            # SCI_NEWLINE = 2329. Inserts a native Scintilla newline using the
-            # configured EOL mode. This is the ONLY newline insertion in this
-            # method — do not call it a second time.
-            #
-            # NOTE: with setAutoIndent(True), Scintilla ALSO copies the previous
-            # line's indentation onto the new line inside SCI_NEWLINE.
             self.SendScintilla(2329)
 
             new_line, _new_index = self.getCursorPosition()
 
-            # Replace whatever indentation Scintilla's auto-indent produced
-            # with our computed indent, atomically, via
-            # SCI_SETLINEINDENTATION (= 2126). The old approach
-            # (setSelection + replace("")) is a silent NO-OP in this PyQt5
-            # QScintilla binding — an empty replacement string leaves the
-            # selection untouched, so the auto-indent stayed in place and
-            # insertAt() stacked a second indent on top of it (bug: pressing
-            # Enter after a continuation line added 16 spaces instead of 8).
             indent_columns = 0
             for ch in desired_indent:
                 indent_columns += self.tabWidth() if ch == "\t" else 1
@@ -440,121 +408,52 @@ class PythonEditor(QsciScintilla):
         return not (previous.isalnum() or previous in "_.")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-            """Handle editor shortcuts, indentation, and signature scheduling."""
-            # Do this before early returns for completion acceptance/indentation.
+            """Route snippets and completion before normal editor shortcut/newlines.
+            
+            Snippet fields retain Tab/Backspace/Escape. A visible completion consumes
+            Enter; when there is no list, the existing Python indentation runs.
+            Text changes schedule analysis through the controller's signal wiring.
+            """
             if event.key() == Qt.Key.Key_Tab and self.snippets.handle_tab(False):
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
                 return
             if event.key() == Qt.Key.Key_Backtab and self.snippets.handle_tab(True):
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
                 return
             if event.key() == Qt.Key.Key_Escape and self.snippets.active:
                 self.snippets.cancel()
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
                 return
-            if self.is_python_file and event.key() in (
-                    Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
-                self._dismiss_signature()
-
+            
+            if hasattr(self, 'completion') and self.completion.handle_key(event):
+                return
             if event.key() == Qt.Key.Key_F12:
                 self.goto_definition()
                 return
-
-            if (
-                    event.modifiers() == Qt.KeyboardModifier.ControlModifier
-                    and event.key() == Qt.Key.Key_Space
-                    and self.is_python_file
-            ):
-                line, column = self.getCursorPosition()
-                self._manual_completion_generation = self.auto_completer.get_completions(
-                    line + 1,
-                    column,
-                    self.text(),
-                )
-                return
-
-            if (
-                    event.modifiers() == Qt.KeyboardModifier.ControlModifier
-                    and event.key() == Qt.Key.Key_X
-                    and not self.hasSelectedText()
-            ):
+            if (event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key.Key_X and not self.hasSelectedText()):
                 line, _column = self.getCursorPosition()
                 self.setSelection(line, 0, line, self.lineLength(line))
                 self.cut()
                 return
-
-            if (
-                    event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-                    and self.SendScintilla(SCI_AUTOCACTIVE)
-            ):
-                return super().keyPressEvent(event)
-
-            if (
-                    self.is_python_file
-                    and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-                    and event.modifiers() == Qt.KeyboardModifier.NoModifier
-                    and not self.hasSelectedText()
-            ):
+            if (self.is_python_file and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and event.modifiers() == Qt.NoModifier and not self.hasSelectedText()):
                 self._handle_python_return()
                 return
-
-            if event.text() == "(" and self.is_python_file and not self._shutting_down:
-                line, column = self.getCursorPosition()
-                before = self.text(line)[:column]
-                if self._has_callable_before_parenthesis(before):
-                    # Let the base handler insert '(' first. The delayed lookup then
-                    # sees the cursor/source state Jedi expects.
-                    self._signature_timer.start()
-
-            return super().keyPressEvent(event)
+            super().keyPressEvent(event)
+                
     
     def _dismiss_signature(self):
-        """Cancel scheduled annd in-flight signature help and hide its tooltip."""
-        self._signature_timer.stop()
-        self.signature_helper.invalidate()
+        """Dismiss completion/call help before right-click documentation or shutdown."""
+        if hasattr(self, 'completion'):
+            self.completion.dismiss()
         QToolTip.hideText()
-        
-    def focusOutEvent(self, event):
-        """Prevent signature results from following focus into another panel."""
-        if self.is_python_file:
-            self._dismiss_signature()
-        super().focusOutEvent(event)
-        
-    
-    def _trigger_signature_help(self):
-        """Run Jedi signature lookup at the current cursor position."""
-        if self._shutting_down or self._loading_text:
-            return
-        line, index = self.getCursorPosition()
-        text = self.text()
-        if not text.strip():
-            return
-        file_path = str(self.full_path) if self.full_path else None
-        self.signature_helper.get_signatures(line + 1, index, text, file_path)
-
-    def _on_signature_ready(self, generation: int, signature: str):
-        """Show the signature popup as a tooltip near the cursor."""
-        if self._shutting_down or generation != self.signature_helper.generation:
-            return
-
-        # BUGFIX: self.cursorPos() does not exist in the PyQt5 QScintilla
-        # binding -> AttributeError (hard crash inside a Qt slot) every time
-        # a signature became ready. Query the caret's pixel position through
-        # SendScintilla instead:
-        #   2008 = SCI_GETCURRENTPOS (byte offset of the caret)
-        #   2164 = SCI_POINTXFROMPOSITION, 2165 = SCI_POINTYFROMPOSITION
-        from PyQt5.QtCore import QPoint
-
-        caret = self.SendScintilla(2008)
-        point = self.mapToGlobal(QPoint(
-            self.SendScintilla(2164, 0, caret),
-            self.SendScintilla(2165, 0, caret) - 20,  # slightly above the caret line
-        ))
-        QToolTip.showText(point, signature, self)
-
-    def _on_signature_empty(self, generation: int):
-        """No signature available -> hide tooltip."""
-        if generation == self.signature_helper.generation:
-            QToolTip.hideText()
 
     def setTextSafely(self, text: str):
+        if hasattr(self, 'completion'):
+            self.completion.dismiss()
+        
         self._loading_text = True
         invalidate = getattr(getattr(self, "py_lexer", None), "_invalidate_source", None)
         if invalidate is not None:
@@ -582,44 +481,13 @@ class PythonEditor(QsciScintilla):
 
 
     def _cursorPositionChanged(self, line: int, index: int) -> None:
-        """Called when the cursor moves. Starts a debounce timer instead
-        of immediately running Jedi analysis."""
+        """Invalidate navigation queries; completion has its own connection."""
         if not self.is_python_file or self._loading_text or self._shutting_down:
             return
-        # Store the position and restart the timer
-        # will fire 300ms after the LAST cursor movement
-        # If the user keeps moving the cursor, the timer keeps resetting
-        self._pending_line = line
-        self._pending_index = index
-        for helper_name in ("auto_completer", "signature_helper", "definition_finder", "references_finder"):
+        for helper_name in ('definition_finder', 'references_finder'):
             helper = getattr(self, helper_name, None)
             if helper is not None:
                 helper.invalidate()
-        self._autocomplete_timer.start()
-
-    def _trigger_autocomplete(self):
-        """Called 300ms after the cursor stopped moving. Now run Jedi."""
-        if self._shutting_down or self._loading_text:
-            return
-        text = self.text()
-        if not text.strip():
-            return
-        self.auto_completer.get_completions(self._pending_line + 1, self._pending_index, text)
-
-    def _apply_completions(self, generation, names):
-        if self._shutting_down or generation != self.auto_completer.generation:
-            return
-        self._api.clear()
-        for name in names:
-            self._api.add(name)
-        self._api.prepare()
-        if generation == self._manual_completion_generation:
-            self._manual_completion_generation = None
-            self.autoCompleteFromAPIs()
-
-    def _handle_completion_error(self, err: str):
-        if not self._shutting_down:
-            print("Autocomplete error:", err)
 
     def _analysis_workers(self):
         """Return every per-editor QThread that must outlive the tab."""
@@ -627,40 +495,40 @@ class PythonEditor(QsciScintilla):
             "auto_completer",
             "definition_finder",
             "hover_helper",
-            "signature_helper",
             "references_finder",
         )
         return [getattr(self, name) for name in names if hasattr(self, name)]
 
     def shutdown(self):
-        """Stop producing results annd emit when all workers naturally finish."""
-        self.snippets.cancel()
-        if self._shutting_down:
-            return
-        self._shutting_down = True
-        self.minimap.shutdown()
-        self._loading_text = True
-        self._autocomplete_timer.stop()
-        self.folding_controller._timer.stop()
-        if self.is_python_file:
-            self.documentation_popup.dismiss()
-            self._dismiss_signature()
-        for timer_name in ("_signature_timer", "_ruff_hover_timer"):
-            timer = getattr(self, timer_name, None)
-            if timer is not None:
-                timer.stop()
-        
-        if self.ruff_lsp is not None:
-            self.ruff_lsp.shutdown()
+            """Stop producing results and emit when all workers naturally finish."""
+            self.snippets.cancel()
+            if self._shutting_down:
+                return
+            self._shutting_down = True
+            self.minimap.shutdown()
+            self._loading_text = True
+            if hasattr(self, 'completion'):
+                self.completion.shutdown()
+            self.folding_controller._timer.stop()
+            if self.is_python_file:
+                self.documentation_popup.dismiss()
+                self._dismiss_signature()
+            for timer_name in ("_ruff_hover_timer",):
+                timer = getattr(self, timer_name, None)
+                if timer is not None:
+                    timer.stop()
             
-        workers = self._analysis_workers()
-        for worker in workers:
-            worker.shutdown()
-            try:
-                worker.finished.connect(self._check_shutdown_complete)
-            except TypeError:
-                pass
-        self._check_shutdown_complete()
+            if self.ruff_lsp is not None:
+                self.ruff_lsp.shutdown()
+                
+            workers = self._analysis_workers()
+            for worker in workers:
+                worker.shutdown()
+                try:
+                    worker.finished.connect(self._check_shutdown_complete)
+                except TypeError:
+                    pass
+            self._check_shutdown_complete()
     
     def _check_shutdown_complete(self):
         """Signals exactly when no owned worker is still executing."""
