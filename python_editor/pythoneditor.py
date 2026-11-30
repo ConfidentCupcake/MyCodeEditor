@@ -408,39 +408,40 @@ class PythonEditor(QsciScintilla):
         return not (previous.isalnum() or previous in "_.")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Route snippets and completion before normal editor shortcut/newlines.
-        
-        Snippet fields retain Tab/Backspace/Escape. A visible completion consumes
-        Enter; when there is no list, the existing Python indentation runs.
-        Text changes schedule analysis through the controller's signal wiring.
-        """
-        if event.key() == Qt.Key.Key_Tab and self.snippets.handle_tab(False):
-            if hasattr(self, 'completion'):
-                self.completion.dismiss()
-            return
-        if event.key() == Qt.Key.Key_Backtab and self.snippets.handle_tab(True):
-            if hasattr(self, 'completion'):
-                self.completion.dismiss()
-            return
-        if event.key() == Qt.Key.Key_Escape and self.snippets.active:
-            self.snippets.cancel()
-            if hasattr(self, 'completion'):
-                self.completion.dismiss()
-            return
-        
-        if hasattr(self, 'completion') and self.completion.handle_key(event):
-            return
-        if event.key() == Qt.Key.Key_F12:
-            self.goto_definition()
-        if (event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key.Key_X and not self.hasSelectedText()):
-            line, _column = self.getCursorPosition()
-            self.setSelection(line, 0, line, self.linelength(line))
-            self.cut()
-            return
-        if (self.is_python_file and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and event.modifiers() == Qt.NoModifier and not self.hasSelectedText()):
-            self._handle_python_return()
-            return
-        super().keyPressEvent(event)
+            """Route snippets and completion before normal editor shortcut/newlines.
+            
+            Snippet fields retain Tab/Backspace/Escape. A visible completion consumes
+            Enter; when there is no list, the existing Python indentation runs.
+            Text changes schedule analysis through the controller's signal wiring.
+            """
+            if event.key() == Qt.Key.Key_Tab and self.snippets.handle_tab(False):
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
+                return
+            if event.key() == Qt.Key.Key_Backtab and self.snippets.handle_tab(True):
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
+                return
+            if event.key() == Qt.Key.Key_Escape and self.snippets.active:
+                self.snippets.cancel()
+                if hasattr(self, 'completion'):
+                    self.completion.dismiss()
+                return
+            
+            if hasattr(self, 'completion') and self.completion.handle_key(event):
+                return
+            if event.key() == Qt.Key.Key_F12:
+                self.goto_definition()
+                return
+            if (event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key.Key_X and not self.hasSelectedText()):
+                line, _column = self.getCursorPosition()
+                self.setSelection(line, 0, line, self.lineLength(line))
+                self.cut()
+                return
+            if (self.is_python_file and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and event.modifiers() == Qt.NoModifier and not self.hasSelectedText()):
+                self._handle_python_return()
+                return
+            super().keyPressEvent(event)
                 
     
     def _dismiss_signature(self):
@@ -499,35 +500,35 @@ class PythonEditor(QsciScintilla):
         return [getattr(self, name) for name in names if hasattr(self, name)]
 
     def shutdown(self):
-        """Stop producing results and emit when all workers naturally finish."""
-        self.snippets.cancel()
-        if self._shutting_down:
-            return
-        self._shutting_down = True
-        self.minimap.shutdown()
-        self._loading_text = True
-        if hasattr(self, 'completion'):
-            self.completion.shutdown()
-        self.folding_controller._timer.stop()
-        if self.is_python_file:
-            self.documentation_popup.dismiss()
-            self._dismiss_signature()
-        for timer_name in ("_ruff_hover_timer"):
-            timer = getattr(self, timer_name, None)
-            if timer is not None:
-                timer.stop()
-        
-        if self.ruff_lsp is not None:
-            self.ruff_lsp.shutdown()
+            """Stop producing results and emit when all workers naturally finish."""
+            self.snippets.cancel()
+            if self._shutting_down:
+                return
+            self._shutting_down = True
+            self.minimap.shutdown()
+            self._loading_text = True
+            if hasattr(self, 'completion'):
+                self.completion.shutdown()
+            self.folding_controller._timer.stop()
+            if self.is_python_file:
+                self.documentation_popup.dismiss()
+                self._dismiss_signature()
+            for timer_name in ("_ruff_hover_timer",):
+                timer = getattr(self, timer_name, None)
+                if timer is not None:
+                    timer.stop()
             
-        workers = self._analysis_workers()
-        for worker in workers:
-            worker.shutdown()
-            try:
-                worker.finished.connect(self._check_shutdown_complete)
-            except TypeError:
-                pass
-        self._check_shutdown_complete()
+            if self.ruff_lsp is not None:
+                self.ruff_lsp.shutdown()
+                
+            workers = self._analysis_workers()
+            for worker in workers:
+                worker.shutdown()
+                try:
+                    worker.finished.connect(self._check_shutdown_complete)
+                except TypeError:
+                    pass
+            self._check_shutdown_complete()
     
     def _check_shutdown_complete(self):
         """Signals exactly when no owned worker is still executing."""

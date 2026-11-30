@@ -1,6 +1,6 @@
 # Plain records and Unicode-safe helpers shared by completion workers and UI.
 # No Qt or Jedi objects cross this boundary.
-# Positions named ``byte_*`` use Scintilla's UTF-8; ``column`` and ``prefix_lenght`` count characters.
+# Positions named ``byte_*`` use Scintilla's UTF-8; ``column`` and ``prefix_length`` count characters.
 
 import re
 from dataclasses import dataclass
@@ -32,13 +32,13 @@ class Suggestion:
     """Cheap list entry; ordinal identifies its position in Jedi's result.
     
     insertion includes Jedi's punctuation (for example ``timeouts=``).
-    prefix_lenght counts the already typed characters to replace, non bytes.
+    prefix_length counts the already typed characters to replace, non bytes.
     """
     ordinal: int
     name: str
     insertion: str
     kind: str
-    prefix_lenght: int
+    prefix_length: int
     
     
     
@@ -49,7 +49,7 @@ class Details:
     documented distinguishes 'not requested' from an actually empty docstring.
     """
     ordinal: int
-    signature: tuple[str, ...]
+    signatures: tuple[str, ...]
     owner: str
     documentation: str
     documented: bool
@@ -61,7 +61,7 @@ class CallSignature:
     text: str
     name: str
     parameters: tuple[str, ...]
-    active: int
+    active: int | None
     
 
 def cursor_coordinates(code: str, byte_caret: int) -> tuple[int, int]:
@@ -81,7 +81,7 @@ def should_complete(line_prefix: str) -> bool:
     this inexpensive gate merely avoids requests for whitespace and punctuation.
     """
     match = re.search(r'[^\W\d]\w*$', line_prefix, re.UNICODE)
-    return line_prefix.endswith('.') or bool(match and len(match.group()) <= 2)
+    return line_prefix.endswith('.') or bool(match and len(match.group()) >= 2)
 
 
 def replacement_range(snapshot: Snapshot, item: Suggestion) -> tuple[int, int]:
@@ -92,9 +92,9 @@ def replacement_range(snapshot: Snapshot, item: Suggestion) -> tuple[int, int]:
     """
     raw = snapshot.code.encode('utf-8')
     left = raw[:snapshot.byte_caret].decode('utf-8')
-    if not 0 <= item.prefix_lenght <= snapshot.column:
+    if not 0 <= item.prefix_length <= snapshot.column:
         raise ValueError('Completion prefix is outside the current line')
-    start = snapshot.byte_caret - len(left[len(left) - item.prefix_lenght:].encode('utf-8')) if item.prefix_lenght else snapshot.byte_caret
+    start = snapshot.byte_caret - len(left[len(left) - item.prefix_length:].encode('utf-8')) if item.prefix_length else snapshot.byte_caret
     right = raw[snapshot.byte_caret:].decode('utf-8')
     tail = ''
     for character in right:
@@ -103,7 +103,7 @@ def replacement_range(snapshot: Snapshot, item: Suggestion) -> tuple[int, int]:
         tail += character
     end = snapshot.byte_caret + len(tail.encode('utf-8'))
     # A keyword argument completion must not duplicate an existing '='.
-    if item.insertion.endwith('=') and right[len(tail):].startswith('='):
+    if item.insertion.endswith('=') and right[len(tail):].startswith('='):
         end += 1
     return start, end
 
@@ -124,5 +124,3 @@ def signature_html(signatures: tuple[CallSignature, ...]) -> str:
             f'Current argument: <b>{escape(current)}</b></p>'
         )
     return ''.join(blocks)
-    
-          

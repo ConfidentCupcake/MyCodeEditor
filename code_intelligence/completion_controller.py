@@ -38,10 +38,10 @@ class CompletionController(QObject):
         self.timer.setInterval(180)
         self.timer.timeout.connect(self._request)
         
-        self.detailed_timer = QTimer(self)
-        self.detailed_timer.setSingleShot(True)
-        self.detailed_timer.setInterval(90)
-        self.detailed_timer.timeout.connect(self._request_details)
+        self.detail_timer = QTimer(self)
+        self.detail_timer.setSingleShot(True)
+        self.detail_timer.setInterval(90)
+        self.detail_timer.timeout.connect(self._request_details)
         
         editor.textChanged.connect(self.changed)
         editor.cursorPositionChanged.connect(self.changed)
@@ -54,7 +54,7 @@ class CompletionController(QObject):
         self.worker.failed.connect(self._failed)
         
         self.popup.selected.connect(self._selection_changed)
-        self.popup.visible_rows_changed.connect(self.detailed_timer.start)
+        self.popup.visible_rows_changed.connect(self.detail_timer.start)
         self.popup.accepted.connect(self.accept)
         
         QApplication.instance().installEventFilter(self)
@@ -69,7 +69,7 @@ class CompletionController(QObject):
         """Hide UI and invalidate queued/in-flight work, including before it appears."""
         self._token += 1
         self.timer.stop()
-        self.detailed_timer.stop()
+        self.detail_timer.stop()
         self.worker.invalidate()
         self.popup.hide()
         self.parameters.hide()
@@ -90,7 +90,7 @@ class CompletionController(QObject):
     def _available(self):
         """Require a live focused Python vire with no selected replacement region."""
         e = self.editor
-        return (not self._closing and not e._shutting_down and not e._loading_text and e.is_python_file and e.hasFocus() and e.isReadOnly() and not e.hasSelectedText())
+        return (not self._closing and not e._shutting_down and not e._loading_text and e.is_python_file and e.hasFocus() and not e.isReadOnly() and not e.hasSelectedText())
     
     
     def _context(self):
@@ -141,7 +141,7 @@ class CompletionController(QObject):
         if items:
             self.parameters.hide()
             self.popup.show_items(items, self._point())
-            self.detailed_timer.start()
+            self.detail_timer.start()
         else:
             self.popup.hide()
             
@@ -149,7 +149,7 @@ class CompletionController(QObject):
     def _selection_changed(self):
         """Shows cached docs immediately; otherwise debounce rapid arrow navigation."""
         self.popup.show_details()
-        self.detailed_timer.start()
+        self.detail_timer.start()
         
         
     def _request_details(self):
@@ -169,7 +169,7 @@ class CompletionController(QObject):
             return
         self.popup.model.put_details(detail)
         current = self.popup.current_item()
-        if current and current.ordianl == detail.ordinal:
+        if current and current.ordinal == detail.ordinal:
             self.popup.show_details()
         self.detail_timer.start()
         
@@ -254,7 +254,7 @@ class CompletionController(QObject):
             active = self._snapshot is not None or self.timer.isActive()
             self.dismiss()
             return active
-        if self.popup.isVisible() and modifiers == Qt.NotModifier:
+        if self.popup.isVisible() and modifiers == Qt.NoModifier:
             offsets = {Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1, Qt.Key.Key_PageUp: -6, Qt.Key.Key_PageDown: 6}
             if key in offsets:
                 self.popup.move_selection(offsets[key])
@@ -287,17 +287,3 @@ class CompletionController(QObject):
         self.dismiss()
         QApplication.instance().removeEventFilter(self)
         self.worker.shutdown()
-        
-                
-        
-            
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    

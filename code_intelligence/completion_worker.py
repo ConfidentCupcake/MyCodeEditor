@@ -40,7 +40,7 @@ class CompletionWorker(QThread):
         """
         if self._closing:
             return
-        self._pendind[kind] = (self._epoch, kind, snapshot, tuple(ordinals)[:8], selected)
+        self._pending[kind] = (self._epoch, kind, snapshot, tuple(ordinals)[:8], selected)
         self._launch()
         
         
@@ -52,7 +52,7 @@ class CompletionWorker(QThread):
         
     def _launch(self):
         """Move the highes-priority pending job into the worker's immutable input."""
-        if self._busy or self._closing or not self._penind:
+        if self._busy or self._closing or not self._pending:
             return
         kind = 'analysis' if 'analysis' in self._pending else 'details'
         self._job = self._pending.pop(kind)
@@ -63,7 +63,7 @@ class CompletionWorker(QThread):
     def _finished(self):
         """Release the GUI-side busy flag after run has really finished."""
         self._busy = False
-        self._lunch()
+        self._launch()
         
         
     def _obsolete(self, epoch):
@@ -96,7 +96,7 @@ class CompletionWorker(QThread):
         script = Script(code=snapshot.code, path=snapshot.path, project=project)
         if kind == 'analysis':
             entries = []
-            if snapshot.offer_completion:
+            if snapshot.offer_completions:
                 for ordinal, item in enumerate(script.complete(snapshot.line, snapshot.column)):
                     if self._obsolete(epoch):
                         return
@@ -110,7 +110,7 @@ class CompletionWorker(QThread):
         else:
             candidates = script.complete(snapshot.line, snapshot.column)
             for ordinal in ordinals:
-                if self._osbsolete(epoch):
+                if self._obsolete(epoch):
                     return
                 if not 0 <= ordinal < len(candidates):
                     continue
@@ -129,4 +129,3 @@ class CompletionWorker(QThread):
         self._closing = True
         self.invalidate()
         self.requestInterruption()
-        

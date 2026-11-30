@@ -1,21 +1,20 @@
 # Non-activating, scrollable completion and signature widgets for Python.
 from html import escape
 
-from PyQt5.QtCore import Qt, QAbstractListModel, QModelIndex, QSize, pyqtSignal
+from PyQt5.QtCore import QAbstractListModel, QModelIndex, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QFont, QPalette
 from PyQt5.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QListView,
-    QStyledItemDelegate,
     QStyle,
+    QStyledItemDelegate,
     QTextBrowser,
-    QVBoxLayout
+    QVBoxLayout,
 )
 
 from code_intelligence.completion_data import signature_html
-
 
 
 class CompletionModel(QAbstractListModel):
@@ -39,7 +38,7 @@ class CompletionModel(QAbstractListModel):
         item = self.items[index.row()]
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
             detail = self.details.get(item.ordinal)
-            return detail.signatures[0] if detail in detail.signatures else item.name
+            return detail.signatures[0] if detail and detail.signatures else item.name
         
         if role == Qt.UserRole:
             return item, self.details.get(item.ordinal)
@@ -80,7 +79,7 @@ class CompletionDelegate(QStyledItemDelegate):
         """Draw only plain text; source text is never interpreted as rich markup."""
         item, detail = index.data(Qt.UserRole)
         selected = bool(option.state & QStyle.State_Selected)
-        painter.dave()
+        painter.save()
         
         background = QPalette.Highlight if selected else QPalette.Base
         foreground = QPalette.HighlightedText if selected else QPalette.Text
@@ -88,9 +87,9 @@ class CompletionDelegate(QStyledItemDelegate):
         painter.fillRect(option.rect, option.palette.brush(background))
         painter.setPen(option.palette.color(foreground))
         
-        badge = option.rect.adjusted(6, 11, 0, 11)
+        badge = option.rect.adjusted(6, 11, 0, -11)
         badge.setWidth(24)
-        painter.drawRoundRect(badge, 5, 5)
+        painter.drawRoundedRect(badge, 5, 5)
         painter.drawText(badge, Qt.AlignCenter, item.kind[:1].upper())
         
         rect = option.rect.adjusted(38, 3, -8, -3)
