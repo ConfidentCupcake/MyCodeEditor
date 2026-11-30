@@ -109,8 +109,8 @@ def _is_technical_atom(atom: str) -> bool:
     """Reject individual programming tokens within otherwise prose-like regions.
 
     The scanner does not try to infer whether a whole comment is code.
-    Instead, skip obvious code atoms (filenames, escapes, identifiers, paths, Unicode/UTF
-    notations, numertical constants and all-caps acronyms
+    Instead, skip obvious code atoms (file_names, escapes, identifiers, paths, Unicode/UTF
+    notations, numerical constants and all-caps acronyms
     """
     value = atom.strip(',.:;!?()[]{}"\'')
     if not value:
