@@ -511,7 +511,7 @@ class PythonEditor(QsciScintilla):
                 self.completion.shutdown()
             self.folding_controller._timer.stop()
             if self.is_python_file:
-                self.documentation_popup.dismiss()
+                self.documentation_popup.shutdown()
                 self._dismiss_signature()
             for timer_name in ("_ruff_hover_timer",):
                 timer = getattr(self, timer_name, None)

@@ -75,13 +75,13 @@ def cursor_coordinates(code: str, byte_caret: int) -> tuple[int, int]:
 
 
 def should_complete(line_prefix: str) -> bool:
-    """Automatically offer members after '.' or names with at last 2 characters.
+    """Automatically offer members after '.' or the first identifier character.
     
     Jedi decides whether the surrounding Python context has valid candidates; 
     this inexpensive gate merely avoids requests for whitespace and punctuation.
     """
     match = re.search(r'[^\W\d]\w*$', line_prefix, re.UNICODE)
-    return line_prefix.endswith('.') or bool(match and len(match.group()) >= 2)
+    return line_prefix.endswith('.') or bool(match)
 
 
 def replacement_range(snapshot: Snapshot, item: Suggestion) -> tuple[int, int]:

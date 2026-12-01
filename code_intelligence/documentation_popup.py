@@ -167,6 +167,16 @@ class DocumentationPopup(QFrame):
         self.hide()
         self.dismissed.emit()
         
+    def shutdown(self):
+        """Detach the application-wide filer before editor/Qt object teardown.
+        
+        Hiding a widget does not remove an application event filter. Excplicit
+        removal stops callbacks during asynchronous editor shutdwon and Python 
+        wrapper collection. Repeat removal is harmless.
+        """
+        QApplication.instance().removeEventFilter(self)
+        self.dismiss()
+        
     def eventFilter(self, watched, event):
         """
         Dismiss on left-click; reserve a heading drag for moving the window.

@@ -1,5 +1,5 @@
 # Wire the completion UI, editor signals and asynchronous Jedi worker together.
-from PyQt5.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PyQt5.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from code_intelligence.completion_data import (
@@ -10,6 +10,7 @@ from code_intelligence.completion_data import (
 )
 from code_intelligence.completion_popup import CompletionPopup, ParameterPopup
 from code_intelligence.completion_worker import CompletionWorker
+from code_intelligence.completion_session import PrefixSession
 
 
 class CompletionController(QObject):
@@ -32,19 +33,29 @@ class CompletionController(QObject):
         self._calls = ()
         self._inserting = False
         self._closing = False
+        self._session = None
+        self._preview = False
+        self._docs_ready = False
+        
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.setSingleShot(True)
+        self.refresh_timer.setInterval(0)
+        self.refresh_timer.timeout.connect(self.refresh_view)
         
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(180)
+        self.timer.setInterval(70)
         self.timer.timeout.connect(self._request)
         
         self.detail_timer = QTimer(self)
         self.detail_timer.setSingleShot(True)
-        self.detail_timer.setInterval(90)
+        self.detail_timer.setInterval(220)
         self.detail_timer.timeout.connect(self._request_details)
         
+        editor.SCN_MODIFIED.connect(self._modified)
         editor.textChanged.connect(self.changed)
         editor.cursorPositionChanged.connect(self.changed)
+        editor.SCN_ZOOM.connect(self.dismiss)
         editor.verticalScrollBar().valueChanged.connect(self.dismiss)
         editor.horizontalScrollBar().valueChanged.connect(self.dismiss)
         
@@ -63,6 +74,8 @@ class CompletionController(QObject):
     def apply_theme(self):
         """Refresh popup appearance after the existing editor theme is applied."""
         self.popup.apply_editor_theme(self.editor)
+        self.parameters.apply_editor_theme(self.popup)
+        self.dismiss()
         
     
     def dismiss(self, *unused):
@@ -75,18 +88,67 @@ class CompletionController(QObject):
         self.parameters.hide()
         self._calls = ()
         self._snapshot = None
+        self._session = None
+        self._preview = False
+        self._docs_ready = False
+        self.refresh_timer.stop()
+        
+        
+    def _modified(self, position, modification, text, length, *unused):
+        """Invalidate a prefix cache when actual edits touch another location.
+        
+        Scintilla also emits styling and BEFORE notifications. Only actual
+        insertion/deletion changes move the tracked byte interval
+        """
+        if self._session is not None:
+            e = self.editor
+            if modification & e.SC_MOD_INSERTTEXT:
+                self._session.observe(position, length, True)
+            elif modification & e.SC_MOD_DELETETEXT:
+                self._session.observe(position, length, True)
         
         
     def changed(self, *unused):
-        """Restart the quiet-period timer; do not copy the full source per keystroke."""
+        """Reject old replies immediately, but keep compatible cached row visible.
+        
+        No whole-document copy happens here. The zero-delay combines
+        textChanged and cursorPositionChanged into one local-line refresh.
+        Full source capture occurs only for analysis or accepting a preview.
+        """
         if self._inserting:
             return
-        self.dismiss()
+        self._token += 1
+        self.worker.invalidate()
+        self._snapshot = None
+        self._docs_ready = False
+        self.popup.docs_window.hide()
+        self.parameters.hide()
+        self.timer.stop()
+        if self._session is None or not self._session.valid:
+            self.popup.hide()
         if self._available():
-            self.timer.start()
+            self.refresh_timer.start()
+        else:
+            self.dismiss()
             
     
-    
+    def refresh_view(self):
+        """Filter locally after the caret settles, then schedule fresh inference."""
+        if not self._available():
+            self.dismiss()
+            return
+        rows = self._session.filtered(self.editor, self._context()) if self._session else None
+        self._preview = rows is not None
+        if rows:
+            line, x = self._anchor()
+            self.popup.show_items(rows, line, x, preserve=True)
+        else:
+            self.popup.hide()
+        if rows is None:
+            self._session = None
+        self.timer.start()
+        
+
     def _available(self):
         """Require a live focused Python vire with no selected replacement region."""
         e = self.editor
@@ -110,6 +172,8 @@ class CompletionController(QObject):
         """
         if not self._available():
             return
+        self.refresh_timer.stop()
+        self.timer.stop()
         e = self.editor
         code = e.text()
         caret = e.SendScintilla(e.SCI_GETCURRENTPOS)
@@ -127,27 +191,44 @@ class CompletionController(QObject):
         return (self._available() and self._snapshot is snapshot and snapshot.token == self._token and self._context() == (snapshot.path, snapshot.root, snapshot.interpreter) and self.editor.SendScintilla(self.editor.SCI_GETCURRENTPOS) == snapshot.byte_caret)
     
     
-    def _point(self):
-        """Locate the caret in global screen coordinates using Scintilla messages."""
+    def _anchor(self):
+        """Return the full cursor-row rectangle and caret x in screen coordinates.
+        
+        SCI_TEXTHEIGHT follows zoom/font changes. Scintilla positions are
+        relative to the viewport, so mapping from the outer frame is wrong.
+        Reserving the complete horizontal row protects the whole current line.
+        """
         e = self.editor
         caret = e.SendScintilla(e.SCI_GETCURRENTPOS)
-        return e.mapToGlobal(QPoint(e.SendScintilla(e.SCI_POINTXFROMPOSITION, 0, caret), e.SendScintilla(e.SCI_POINTYFROMPOSITION, 0, caret) + 24))
+        line = e.SendScintilla(e.SCI_LINEFROMPOSITION, caret)
+        x = e.SendScintilla(e.SCI_POINTXFROMPOSITION, caret)
+        y = e.SendScintilla(e.SCI_POINTYFROMPOSITION, caret)
+        height = e.SendScintilla(e.SCI_TEXTHEIGHT, line)
+        origin = e.viewport().mapToGlobal(QPoint(0, y))
+        return QRect(origin.x(), origin.y(), e.viewport().width(), max(1, height)), origin.x() + x
     
-    
+
     def _completed(self, snapshot, items):
         """Display names immediately; requests expensive metadata only after selection."""
         if not self._current(snapshot):
             return
         if items:
             self.parameters.hide()
-            self.popup.show_items(items, self._point())
+            self._session = PrefixSession(snapshot, items)
+            self._preview = False
+            line, x = self._anchor()
+            self.popup.show_items(items, line, x)
+            self._docs_ready = False
             self.detail_timer.start()
         else:
+            self._session = None
+            self._preview = False
             self.popup.hide()
             
             
     def _selection_changed(self):
         """Shows cached docs immediately; otherwise debounce rapid arrow navigation."""
+        self._docs_ready = False
         self.popup.show_details()
         self.detail_timer.start()
         
@@ -157,6 +238,8 @@ class CompletionController(QObject):
         snapshot = self._snapshot
         if snapshot is None or not self._current(snapshot) or not self.popup.isVisible():
             return
+        self._docs_ready = True
+        self.popup.show_details()
         wanted = self.popup.wanted_rows()
         item = self.popup.current_item()
         if wanted and item:
@@ -169,7 +252,7 @@ class CompletionController(QObject):
             return
         self.popup.model.put_details(detail)
         current = self.popup.current_item()
-        if current and current.ordinal == detail.ordinal:
+        if self._docs_ready and current and current.ordinal == detail.ordinal:
             self.popup.show_details()
         self.detail_timer.start()
         
@@ -185,7 +268,8 @@ class CompletionController(QObject):
     def _show_parameters(self):
         """Show current signatures only when no completion list is occupying the caret."""
         if self._calls and not self.popup.isVisible():
-            self.parameters.show_signatures(self._calls, self._point(), self.popup)
+            line, x = self._anchor()
+            self.parameters.show_signatures(self._calls, line, self.popup, x)
         else:
             self.parameters.hide()
             
@@ -209,8 +293,22 @@ class CompletionController(QObject):
         Does not append parentheses or overwriting selected snippet placeholders.
         Uses UTF-8 target offset, so replacing a non-ASCII prefix stays correct.
         """
+        if self.refresh_timer.isActive():
+            self.refresh_tiner.stop()
+            self.refresh_view()
         snapshot = self._snapshot
         item = self.popup.current_item()
+        if self._preview and self._session is not None and self._available():
+            rows = self._session.filtered(self.editor, self._context())
+            if rows is None or item not in rows:
+                self.dismiss()
+                return
+            code = self.editor.text()
+            caret = self.editor.SendScintilla(self.editor.SCI_GETCURRENTPOS)
+            line, column = cursor_coordinates(code, caret)
+            path, root, interpreter = self._context()
+            snapshot = Snapshot(self._token, code, path, root, interpreter, caret, line, column, True)
+            self._snapshot = snapshot  
         if snapshot is None or item is None or not self._current(snapshot):
             self.dismiss()
             return
@@ -238,6 +336,9 @@ class CompletionController(QObject):
         otherwise the existing editor newline logic runs. Escape cancel even a 
         still-pending result. Ctrl+Shift+Space explicitly requests parameter help.
         """
+        if self.refresh_timer.isActive():
+            self.refresh_timer.stop()
+            self.refresh_view()
         key, modifiers = event.key(), event.modifiers()
         if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) and self.editor.snippets.active:
             self.dismiss()
@@ -251,7 +352,7 @@ class CompletionController(QObject):
             self._request(offer=False)
             return True
         if key == Qt.Key.Key_Escape:
-            active = self._snapshot is not None or self.timer.isActive()
+            active = self._snapshot is not None or self.timer.isActive() or self.popup.isVisible()
             self.dismiss()
             return active
         if self.popup.isVisible() and modifiers == Qt.NoModifier:
@@ -273,10 +374,10 @@ class CompletionController(QObject):
         """
         kind = event.type()
         if kind == QEvent.MouseButtonPress:
-            inside = isinstance(watched, QWidget) and any(watched is popup or popup.isAncestorOf(watched) for popup in (self.popup, self.parameters))
+            inside = isinstance(watched, QWidget) and any(watched is popup or popup.isAncestorOf(watched) for popup in (self.popup, self.popup.docs_window, self.parameters))
             if not inside:
                 self.dismiss()
-        elif (kind == QEvent.ApplicationDeactivate or (watched is self.editor and kind in (QEvent.Hide, QEvent.FocusOut)) or (watched is self.editor.window() and kind in (QEvent.Move, QEvent.Resize))):
+        elif (kind == QEvent.ApplicationDeactivate or (watched is self.editor and kind in (QEvent.Hide, QEvent.FocusOut, QEvent.Resize, QEvent.Move)) or (watched is self.editor.window() and kind in (QEvent.Move, QEvent.Resize))):
             self.dismiss()
         return False
     

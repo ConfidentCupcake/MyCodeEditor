@@ -3860,6 +3860,7 @@ class MainWindow(QMainWindow):
                 self.file_watcher.probe(document.path, (document, document.revision, document.disk_digest))
         self._refresh_git_state()
         
+        
     def _on_disk_result(self, path: Any, token: Any, raw: Any, digest: Any, error: Any) -> None:
         """Ignore obsolete snapshots; reload clean documents and flag dirty/deleted ones."""
         document, revision, expected = token

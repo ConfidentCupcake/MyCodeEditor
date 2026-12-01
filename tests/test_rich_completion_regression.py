@@ -15,7 +15,12 @@ from PyQt5.QtWidgets import QApplication, QStyleOptionViewItem
 
 from code_intelligence.completion_controller import CompletionController
 from code_intelligence.completion_data import (
-    CallSignature, Details, Snapshot, Suggestion, cursor_coordinates, signature_html,
+    CallSignature,
+    Details,
+    Snapshot,
+    Suggestion,
+    cursor_coordinates,
+    signature_html,
 )
 from code_intelligence.completion_popup import CompletionDelegate, CompletionModel
 
@@ -197,7 +202,7 @@ class EditorIntegrationRegressions(unittest.TestCase):
         e.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_X, Qt.ControlModifier))
         self.assertEqual(e.text(), 'second\n')
         self.assertEqual(APP.clipboard().text(), 'first\n')
-
+    
     def test_shutdown_stops_all_completion_and_hover_timers(self):
         e = self.editor
         e._ruff_hover_timer.start(10_000)
@@ -216,6 +221,7 @@ class EditorIntegrationRegressions(unittest.TestCase):
             e.shutdown()
             pump_until(lambda: not any(w.isRunning() for w in e._analysis_workers()))
             e.close()
+            
 
 
 if __name__ == '__main__':
