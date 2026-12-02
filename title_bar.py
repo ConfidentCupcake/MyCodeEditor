@@ -67,3 +67,5 @@ class CustomTitleBar(QWidget):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setFixedSize(QSize(28, 28))
             titlebar_layout.addWidget(button)
+
+        

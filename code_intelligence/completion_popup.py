@@ -2,14 +2,21 @@
 from html import escape
 
 from PyQt5.QtCore import QAbstractListModel, QModelIndex, QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPalette, QTextDocument
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPalette, QPainter
 from PyQt5.QtWidgets import (
-    QApplication, QFrame, QListView, QStyle, QStyledItemDelegate,
-    QTextBrowser, QVBoxLayout,
+    QApplication,
+    QFrame,
+    QListView,
+    QStyle,
+    QStyledItemDelegate,
+    QTextBrowser,
+    QVBoxLayout,
 )
 
 from code_intelligence.completion_presentation import (
-    beside_rect, safe_popup_rect, signature_markup,
+    beside_rect,
+    safe_popup_rect,
+    signature_markup,
 )
 
 
@@ -63,47 +70,64 @@ class CompletionModel(QAbstractListModel):
     
     
 class CompletionDelegate(QStyledItemDelegate):
-    """Paint one compact row with a kind badge, signature and right-aligned owner."""
-    ROW_HEIGHT = 24  # Minimum only: actual row height follows the current font.
+    """Native single-line text with colored symbols and readable parameters"""
+    ROW_HEIGHT = 22  # Minimum only: actual row height follows the current font.
 
     def sizeHint(self, option, index):
-        """Keep rows uniform while respecting large fonts and display scaling."""
-        return QSize(480, max(self.ROW_HEIGHT, option.fontMetrics.height() + 6))
+        """Use the same font metric and padding as popup height calculation"""
+        return QSize(480, max(self.ROW_HEIGHT, option.fontMetrics.height() + 4))
 
     def paint(self, painter, option, index):
-        """Elide long text instead of allowing owner/signature columns to overlap."""
+        """Paint at integer baseline without scaling a bitmap or rich document.
+        
+        The symbol retains a theme color; parameter text uses the foreground.
+        Selected rows use highlighted text for consistent contrast. Names and 
+        owners are elided into separate columns. No per-row Jedi work occurs.
+        """
         item, detail = index.data(Qt.UserRole)
         selected = bool(option.state & QStyle.State_Selected)
+        foreground = option.palette.color(QPalette.HighlightedText if selected else QPalette.Text)
+        
         painter.save()
         painter.setClipRect(option.rect)
+        painter.setRenderHint(QPainter.TextAntialiasing, True)
+        painter.setFont(option.font)
         painter.fillRect(option.rect, option.palette.brush(QPalette.Highlight if selected else QPalette.Base))
-        painter.setPen(option.palette.color(QPalette.HighlightedText if selected else QPalette.Text))
-        size = min(18, option.rect.height() - 4)
-        badge = QRect(option.rect.left() + 5, option.rect.center().y() - size // 2, size, size)
+        painter.setPen(foreground)
+        
+        size = min(16, option.rect.height() - 4)
+        badge = QRect(option.rect.left() + 5, option.rect.top() + (option.rect.height() - size) // 2, size, size)
         painter.drawEllipse(badge)
         painter.drawText(badge, Qt.AlignCenter, item.kind[:1].upper())
-        text_rect = option.rect.adjusted(size + 13, 0, -8, 0)
+        rect = option.rect.adjusted(size + 13, 0, -8, 0)
+        metrics = QFontMetrics(option.font)
+        
         owner = detail.owner.rsplit('.', 1)[0] if detail and '.' in detail.owner else ''
-        metrics = option.fontMetrics
-        owner_width = min(text_rect.width() // 3, metrics.horizontalAdvance(owner)) if owner else 0
+        owner_width = min(rect.width() // 3, metrics.horizontalAdvance(owner)) if owner else 0
+        width = max(0, rect.width() - (owner_width + 12 if owner else 0))
         first = detail.signatures[0] if detail and detail.signatures else item.name
-        main_rect = text_rect.adjusted(0, 0, -(owner_width + 12 if owner else 0), 0)
-        visible = metrics.elidedText(first, Qt.ElideRight, max(0, main_rect.width()))
+        visible = metrics.elidedText(first, Qt.ElideRight, width)
+        baseline = rect.top() + (rect.height() - metrics.height()) // 2 + metrics.ascent()
         popup = self.parent().parent() if self.parent() else None
-        colors = getattr(popup, 'colors', {'default': option.palette.color(QPalette.Text).name()})
-        document = QTextDocument()
-        document.setDocumentMargin(0)
-        document.setDefaultFont(option.font)
-        document.setHtml('<span style="white-space:pre">' + signature_markup(visible, colors) + '</span>')
-        painter.save()
-        painter.translate(main_rect.left(), main_rect.center().y() - metrics.height() / 2)
-        document.drawContents(painter)
-        painter.restore()
+        colors = getattr(popup, 'colors', {})
+        style = {'class': 'classes', 'function': 'function_def', 'keyword': 'keyword'}.get(item.kind, 'default')
+        symbol = QColor(colors.get(style, foreground.name())) if not selected else foreground
+        
+        if visible.startswith(item.name):
+            painter.setPen(symbol)
+            painter.drawText(rect.left(), baseline, item.name)
+            painter.setPen(foreground)
+            painter.drawText(rect.left() + metrics.horizontalAdvance(item.name), baseline, visible[len(item.name):])
+        else:
+            painter.setPen(foreground)
+            painter.drawText(rect.left(), baseline, item.name)
+            
         if owner:
-            painter.setOpacity(0.65)
-            painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignRight,
-                             metrics.elidedText(owner, Qt.ElideLeft, owner_width))
+            painter.setPen(foreground)
+            painter.setOpacity(0.75)
+            painter.drawText(rect, Qt.AlignVCenter | Qt.AlignRight, metrics.elidedText(owner, Qt.ElideLeft, owner_width))
         painter.restore()
+            
 
 
 def configure_window(widget):
@@ -119,8 +143,9 @@ def show_rect(widget, rect):
         widget.hide()
         return False
     widget.setGeometry(rect)
-    widget.show()
-    widget.raise_()
+    if not widget.isVisible():
+        widget.show()
+        widget.raise_()
     return True
 
 
@@ -203,8 +228,8 @@ class CompletionPopup(QFrame):
         self._anchor_x = line.left() if anchor_x is None else anchor_x
         screen = QApplication.screenAt(QPoint(self._anchor_x, line.center().y())) or QApplication.primaryScreen()
         self._area = screen.availableGeometry()
-        row_height = max(CompletionDelegate.ROW_HEIGHT, self.list.fontMetrics().height() + 6)
-        wanted = QSize(560, min(10, len(items)) * row_height + 10)
+        row_height = max(CompletionDelegate.ROW_HEIGHT, self.list.fontMetrics().height() + 4)
+        wanted = QSize(560, min(9, len(items)) * row_height + 10)
         shown = show_rect(self, safe_popup_rect(self._area, line, self._anchor_x, wanted))
         self.list.verticalScrollBar().setValue(scroll)
         self.list.scrollTo(self.list.currentIndex(), QListView.EnsureVisible)
@@ -276,12 +301,22 @@ class CompletionPopup(QFrame):
         """
         lexer = getattr(editor, 'py_lexer', None)
         font = QFont(lexer.editor_font() if lexer and hasattr(lexer, 'editor_font') else editor.font())
+        # Popup size is independent of source font size, but retains its family.
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(max(9.0, font.pointSizeF() - 2.0))
+        elif font.pixelSize() > 0:
+            font.setPixelSize(max(12, font.pixelSize() - 2))
+            
         palette = QPalette(editor.palette())
         if lexer:
             palette.setColor(QPalette.Base, lexer.defaultPaper())
             palette.setColor(QPalette.Window, lexer.defaultPaper())
             palette.setColor(QPalette.Text, lexer.defaultColor())
             palette.setColor(QPalette.WindowText, lexer.defaultColor())
+        if palette.color(QPalette.Base).lightness() < 128:
+           palette.setColor(QPalette.Text, QColor('#eeeeee'))
+           palette.setColor(QPalette.WindowText, QColor('#eeeeee'))
+           
         self.colors = {'default': palette.color(QPalette.Text).name()}
         for name in ('keyword', 'string', 'numbers', 'operators', 'function_def', 'classes', 'parameters'):
             style = getattr(lexer, name.upper(), None)

@@ -105,7 +105,7 @@ class CompletionController(QObject):
             if modification & e.SC_MOD_INSERTTEXT:
                 self._session.observe(position, length, True)
             elif modification & e.SC_MOD_DELETETEXT:
-                self._session.observe(position, length, True)
+                self._session.observe(position, length, False)
         
         
     def changed(self, *unused):
@@ -120,6 +120,8 @@ class CompletionController(QObject):
         self._token += 1
         self.worker.invalidate()
         self._snapshot = None
+        self._calls = ()
+        self.detail_timer.stop()
         self._docs_ready = False
         self.popup.docs_window.hide()
         self.parameters.hide()
@@ -201,8 +203,8 @@ class CompletionController(QObject):
         e = self.editor
         caret = e.SendScintilla(e.SCI_GETCURRENTPOS)
         line = e.SendScintilla(e.SCI_LINEFROMPOSITION, caret)
-        x = e.SendScintilla(e.SCI_POINTXFROMPOSITION, caret)
-        y = e.SendScintilla(e.SCI_POINTYFROMPOSITION, caret)
+        x = e.SendScintilla(e.SCI_POINTXFROMPOSITION, 0, caret)
+        y = e.SendScintilla(e.SCI_POINTYFROMPOSITION, 0, caret)
         height = e.SendScintilla(e.SCI_TEXTHEIGHT, line)
         origin = e.viewport().mapToGlobal(QPoint(0, y))
         return QRect(origin.x(), origin.y(), e.viewport().width(), max(1, height)), origin.x() + x
@@ -229,7 +231,7 @@ class CompletionController(QObject):
     def _selection_changed(self):
         """Shows cached docs immediately; otherwise debounce rapid arrow navigation."""
         self._docs_ready = False
-        self.popup.show_details()
+        self.popup.docs_window.hide()
         self.detail_timer.start()
         
         
@@ -294,7 +296,7 @@ class CompletionController(QObject):
         Uses UTF-8 target offset, so replacing a non-ASCII prefix stays correct.
         """
         if self.refresh_timer.isActive():
-            self.refresh_tiner.stop()
+            self.refresh_timer.stop()
             self.refresh_view()
         snapshot = self._snapshot
         item = self.popup.current_item()

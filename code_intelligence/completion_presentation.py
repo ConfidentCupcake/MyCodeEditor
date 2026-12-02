@@ -44,7 +44,7 @@ def beside_rect(area, line, occupied, wanted):
         rect = safe_popup_rect(area, line, x, QSize(width, wanted.height()), 60)
         if rect is not None and not rect.intersects(occupied):
             return rect
-        return None
+    return None
     
     
 def signature_markup(text, colors):
@@ -55,21 +55,22 @@ def signature_markup(text, colors):
     the parameter/default color. Incomplete signatures fall back safely.
     No signatures text is ever accepted as HTML or executed.
     """
+    foreground = colors.get('default', '#eeeeee')
+    def wrap(body):
+        """Give even whitespace and fallback text a foreground."""
+        return f'<span style="color:{foreground}">{body}</span>'
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
     except (tokenize.TokenError, IndentationError, SyntaxError):
-        return escape(text)
-    
-    lines = text.splitlines(keepends=True)
+        return wrap(escape(text))
     offsets = [0]
-    for part in lines:
-        offsets.append(offsets[-1] + len(part))
-        
+    for line in text.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
     result, cursor, previous = [], 0, ''
     for token in tokens:
         if token.type in (tokenize.ENDMARKER, tokenize.ENCODING, tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT):
             continue
-        start = offsets[min(token.start[0] - 1, len(offsets) -1)] + token.start[1]
+        start = offsets[min(token.start[0] - 1, len(offsets) - 1)] + token.start[1]
         end = offsets[min(token.end[0] - 1, len(offsets) - 1)] + token.end[1]
         result.append(escape(text[cursor:start]))
         style = 'default'
@@ -77,15 +78,18 @@ def signature_markup(text, colors):
             style = 'string'
         elif token.type == tokenize.NUMBER:
             style = 'numbers'
+        elif token.type == tokenize.OP:
+            style = 'operators'
         elif token.type == tokenize.NAME:
-            style = ('keyword' if keyword.iskeyword(token.string) 
-                else 'function_def' if previous == 'def' or text[end:].lstrip().startswith('(') 
-                else 'classes' if previous == 'class' else 'parameters')
-            color = colors.get(style, colors.get('default', '#808080'))
-            result.append(f'<span style="color:{color}">{escape(token.string)}</span>')
-            cursor, previous = end, token.string
-        result.append(escape(text[cursor:]))
-        return ''.join(result)
-            
+            style = ('keyword' if keyword.iskeyword(token.string) else
+                'classes' if previous == 'class' else
+                'function_def' if previous == 'def' or text[end:].lstrip().startswith('(')
+                else 'parameters')
+        color = colors.get(style, foreground)
+        result.append(f'<span style="color:{color}">{escape(token.string)}</span>')
+        cursor, previous = end, token.string
+    result.append(escape(text[cursor:]))
+    return ''.join(result)
+        
         
        
