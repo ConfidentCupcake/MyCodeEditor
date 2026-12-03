@@ -57,6 +57,9 @@ class RuffLspClient(QObject):
         super().__init__(parent)
         
         self.python_executable = python_executable
+        self.last_error = ""
+        self.server_version = "Not reported"
+        self.server_error.connect(self._remember_error)
         self.workspace_root = Path(workspace_root).resolve()
 
         # QProcess asynchronously runs Ruff without freezing the Qt GUI thread.
@@ -105,7 +108,16 @@ class RuffLspClient(QObject):
         self._stable_timer.setSingleShot(True)
         self._stable_timer.setInterval(60000)
         self._stable_timer.timeout.connect(self._reset_retries_if_stable)
-
+    
+    def _remember_error(self, message: str) -> None:
+        """Retain the latest infrastructure error, including failed startup.
+        
+        This is historical information, not the current connection state.
+        A later successful restart may be Ready while this text remains useful.
+        Bound retained text so a verbose server cannot grow the panel indefinitely.
+        """
+        self.last_error = str(message)[-4000:]
+    
     @property
     def is_ready(self) -> bool:
         """Return True only after Ruff completed LSP initialization."""
@@ -237,6 +249,8 @@ class RuffLspClient(QObject):
             self.process.kill()
             return
         self.position_encoding = encoding
+        info = result.get("serverInfo", {})
+        self.server_version = str(info.get('version') or 'Not reported') if isinstance(info, dict) else 'Not reported'
         self.notify("initialized", {})
         self._initialized = True
         self._stable_timer.start()

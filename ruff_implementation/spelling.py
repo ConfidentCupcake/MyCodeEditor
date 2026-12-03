@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from PyQt5 import sip
 from PyQt5.QtCore import QObject, QTimer
-from ruff_implementation.diagnostic_layer import configure_document, paint_document
 
 from markdown_editor.markdowneditor import MarkdownEditor
+from ruff_implementation.diagnostic_layer import configure_document, paint_document
 from ruff_implementation.diagnostics_model import (
     Diagnostic,
     DiagnosticSeverity,
@@ -33,6 +33,9 @@ class SpellingProvider(QObject):
         """Create a lazy single-worker executer and a GUI owned scheduling timer."""
         super().__init__(window)
         self.window = window
+        self.last_error = ""
+        self.health_error = ""
+        self.last_scan_complete = False
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="editor-spelling")
         self.job = None
         self.live = {}
@@ -72,6 +75,8 @@ class SpellingProvider(QObject):
         if self.closed:
             return
         self.generation += 1
+        self.health_error = ""
+        self.last_scan_complete = False
         if self.job is not None:
             self.job[3].set()
         self.done.clear()
@@ -116,8 +121,11 @@ class SpellingProvider(QObject):
                 except CancelledError:
                     self.done.pop(uri, None)
                 except Exception as error:
+                    self.last_error = self.health_error = str(error)[-4000:]
                     self.window.statusBar().showMessage(f"Spelling scan failed: {error}. Use Reload Spelling to retry.", 8000)
                 else:
+                    self.health_error = ""
+                    self.last_scan_complete = result.complete
                     self.publish(uri, key, result)
         due = [(deadline, uri, key) for uri, (key, deadline) in self.observed.items() if uri in current and current[uri] == key and self.done.get(uri) != key and now >= deadline]
         if due:
