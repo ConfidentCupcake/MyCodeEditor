@@ -224,20 +224,30 @@ class CompletionPopup(QFrame):
             self.list.setCurrentIndex(self.model.index(row))
         finally:
             self.list.selectionModel().blockSignals(False)
-        self._line = QRect(line)
-        self._anchor_x = line.left() if anchor_x is None else anchor_x
-        screen = QApplication.screenAt(QPoint(self._anchor_x, line.center().y())) or QApplication.primaryScreen()
-        self._area = screen.availableGeometry()
-        row_height = max(CompletionDelegate.ROW_HEIGHT, self.list.fontMetrics().height() + 4)
-        wanted = QSize(560, min(9, len(items)) * row_height + 10)
-        shown = show_rect(self, safe_popup_rect(self._area, line, self._anchor_x, wanted))
+        shown = self.reposition(line, anchor_x)
         self.list.verticalScrollBar().setValue(scroll)
         self.list.scrollTo(self.list.currentIndex(), QListView.EnsureVisible)
         self.docs_window.hide()
         if not preserve:
             self.docs.clear()
         return shown
-
+    
+    def reposition(self, line, anchor_x=None):
+        """Move an existing result without resetting its model or selection.
+        
+        Window shake, dragging, scrolling and resizing change geometry, not
+        source meaning. Preserve row, detail cache and scroll position. Return
+        False when no safe rectangle fits; never overlap the cursor row.
+        """
+        self._line = QRect(line)
+        self._anchor_x = line.left() if anchor_x is None else anchor_x
+        screen = QApplication.screenAt(QPoint(self._anchor_x, line.center().y())) or QApplication.primaryScreen()
+        self._area = screen.availableGeometry()
+        row_height = max(CompletionDelegate.ROW_HEIGHT, self.list.fontMetrics().height() + 4)
+        wanted = QSize(480, min(9, len(self.model.items)) * row_height + 10)
+        return show_rect(self, safe_popup_rect(self._area, line, self._anchor_x, wanted))
+    
+    
     def current_item(self):
         """Return the selected plain record, or None for an empty/invalid index."""
         row = self.list.currentIndex().row()

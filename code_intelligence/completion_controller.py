@@ -9,8 +9,8 @@ from code_intelligence.completion_data import (
     should_complete,
 )
 from code_intelligence.completion_popup import CompletionPopup, ParameterPopup
-from code_intelligence.completion_worker import CompletionWorker
 from code_intelligence.completion_session import PrefixSession
+from code_intelligence.completion_worker import CompletionWorker
 
 
 class CompletionController(QObject):
@@ -42,6 +42,11 @@ class CompletionController(QObject):
         self.refresh_timer.setInterval(0)
         self.refresh_timer.timeout.connect(self.refresh_view)
         
+        self.position_timer = QTimer(self)
+        self.position_timer.setSingleShot(True)
+        self.position_timer.setInterval(0)
+        self.position_timer.timeout.connect(self._reposition)
+        
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(70)
@@ -54,10 +59,10 @@ class CompletionController(QObject):
         
         editor.SCN_MODIFIED.connect(self._modified)
         editor.textChanged.connect(self.changed)
-        editor.cursorPositionChanged.connect(self.changed)
+        editor.cursorPositionChanged.connect(self._cursor_changed)
         editor.SCN_ZOOM.connect(self.dismiss)
-        editor.verticalScrollBar().valueChanged.connect(self.dismiss)
-        editor.horizontalScrollBar().valueChanged.connect(self.dismiss)
+        editor.verticalScrollBar().valueChanged.connect(self._schedule_reposition)
+        editor.horizontalScrollBar().valueChanged.connect(self._schedule_reposition)
         
         self.worker.completed.connect(self._completed)
         self.worker.signatures.connect(self._signatures)
@@ -92,8 +97,43 @@ class CompletionController(QObject):
         self._preview = False
         self._docs_ready = False
         self.refresh_timer.stop()
+        self.position_timer.stop()
         
+    
+    def _schedule_reposition(self, *unused):
+        """Queue geometry-only work when a completion surface is visible."""
+        if not self._closing and (self.popup.isVisible() or self.parameters.isVisible()):
+            self.position_timer.start()
+            
+    
+    def _reposition(self):
+        """Follow window motion while preserving request tokens and candidates.
         
+        Power Mode deliberately moves the window six times after a key. None
+        of those moves changes the surface snapshot. If the caret scrolls out
+        of view, dismiss normally rather than showing and unanchored popup.
+        """
+        if not self._available():
+            self.dismiss()
+            return
+        
+        line, x = self._anchor()
+        viewport = self.editor.snapshot()
+        visible = QRect(viewport.mapToGlobal(QPoint(0, 0)), viewport.size())
+        if line.bottom() < visible.top() or line.top() > visible.bottom():
+            self.dismiss()
+            return
+        
+        if self.popup.isVisible():
+            docs_visible = self.popup.docs_window.isVisible()
+            self.popup.reposition(line, x)
+            if docs_visible:
+                self.popup.show_details()
+        elif self.parameters.isVisible():
+            self._show_parameters()
+        
+    
+    
     def _modified(self, position, modification, text, length, *unused):
         """Invalidate a prefix cache when actual edits touch another location.
         
@@ -106,8 +146,23 @@ class CompletionController(QObject):
                 self._session.observe(position, length, True)
             elif modification & e.SC_MOD_DELETETEXT:
                 self._session.observe(position, length, False)
+                
+    
+    def _cursor_changed(self, *unused):
+        """Ignore layout notifications that report the same byte caret.
         
-        
+        textChanged independently invalidates edits. A same-position cursor
+        notification during layout/scroll must not cancel that current result.
+        A real caret move changed environment still follows changed().
+        """
+        caret = self.editor.SendScintilla(self.editor.SCI_GETCURRENTPOS)
+        if self._snapshot is not None and self._current(self._snapshot):
+            return
+        if (self._session is not None and self._session.valid and caret == self._session.end and self._context() == self._session.context):
+            return
+        self.changed()
+
+    
     def changed(self, *unused):
         """Reject old replies immediately, but keep compatible cached row visible.
         
@@ -132,8 +187,8 @@ class CompletionController(QObject):
             self.refresh_timer.start()
         else:
             self.dismiss()
-            
-    
+
+
     def refresh_view(self):
         """Filter locally after the caret settles, then schedule fresh inference."""
         if not self._available():
@@ -148,7 +203,9 @@ class CompletionController(QObject):
             self.popup.hide()
         if rows is None:
             self._session = None
-        self.timer.start()
+        # Cached filtering already gave immediate feedback. Wait for a brief
+        # pause before redoing interface; new context retain the short delay.
+        self.timer.start(180 if rows is not None else 70)
         
 
     def _available(self):
@@ -379,7 +436,9 @@ class CompletionController(QObject):
             inside = isinstance(watched, QWidget) and any(watched is popup or popup.isAncestorOf(watched) for popup in (self.popup, self.popup.docs_window, self.parameters))
             if not inside:
                 self.dismiss()
-        elif (kind == QEvent.ApplicationDeactivate or (watched is self.editor and kind in (QEvent.Hide, QEvent.FocusOut, QEvent.Resize, QEvent.Move)) or (watched is self.editor.window() and kind in (QEvent.Move, QEvent.Resize))):
+        elif kind in (QEvent.Move, QEvent.Resize) and (watched is self.editor or watched is self.editor.window()):
+            self._schedule_reposition()
+        elif kind == QEvent.ApplicationDeactivate or (watched is self.editor and kind in (QEvent.Hide, QEvent.FocusOut)):
             self.dismiss()
         return False
     

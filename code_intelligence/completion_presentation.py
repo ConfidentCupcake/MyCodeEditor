@@ -89,7 +89,7 @@ def signature_markup(text, colors):
         result.append(f'<span style="color:{color}">{escape(token.string)}</span>')
         cursor, previous = end, token.string
     result.append(escape(text[cursor:]))
-    return ''.join(result)
+    return wrap(''.join(result))
         
         
        

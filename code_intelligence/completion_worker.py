@@ -104,6 +104,14 @@ class CompletionWorker(QThread):
             if self._obsolete(epoch):
                 return
             self.completed.emit(snapshot, tuple(entries))
+            if entries:
+                # The controller hides all hints while a completion list is show,
+                # Do not spend parser time computing invisible hints
+                if not self._obsolete(epoch):
+                    self.signatures.emit(snapshot, ())
+                return
+            if self._obsolete(epoch):
+                return
             calls = tuple(CallSignature(s.to_string(), s.name, tuple(p.to_string() for p in s.params), s.index) for s in script.get_signatures(snapshot.line, snapshot.column))
             if not self._obsolete(epoch):
                 self.signatures.emit(snapshot, calls)
