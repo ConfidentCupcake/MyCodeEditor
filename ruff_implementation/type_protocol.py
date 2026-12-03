@@ -1,5 +1,6 @@
 # Pure configuration and server-request handling for the Basedpyright adapter.
 from __future__ import annotations
+
 from typing import Any
 
 
@@ -17,6 +18,12 @@ def settings_for(interpreter: str) -> dict[str, Any]:
             "analysis": {
                 "diagnosticMode": "openFilesOnly",
                 "typeCheckingMode": "standard",
+                "diagnosticSeverityOverrides": {
+                    "reportUnusedImport": "warning",
+                    "reportUnusedVariable": "warning",
+                    "reportUnusedFunction": "warning",
+                    "reportUnusedClass": "warning",
+                },
                 "autoSearchPaths": True,
                 "useLibraryCodeForTypes": True,
             },

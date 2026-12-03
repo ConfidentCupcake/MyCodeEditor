@@ -217,6 +217,9 @@ class RuffLspClient(QObject):
             "initializationOptions": {
                 "settings": {
                     "configurationPreference": "filesystemFirst",
+                    "configuration": {
+                        "lint": {"extend-select": ["ARG"], "dummy-variable-rgx": "^_$"},
+                    },
                     # Explicitly retain real-time parser/syntax diagnostics.
                     "showSyntaxErrors": True,
                     # Use debug only while integrating.
