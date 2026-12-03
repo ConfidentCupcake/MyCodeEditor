@@ -118,7 +118,7 @@ class CompletionController(QObject):
             return
         
         line, x = self._anchor()
-        viewport = self.editor.snapshot()
+        viewport = self.editor.viewport()
         visible = QRect(viewport.mapToGlobal(QPoint(0, 0)), viewport.size())
         if line.bottom() < visible.top() or line.top() > visible.bottom():
             self.dismiss()

@@ -1,14 +1,14 @@
 # Coordindate on Basedpyright process and each shared Python document once
 from __future__ import annotations
+
 from time import monotonic
 
 from PyQt5 import sip
 from PyQt5.QtCore import QObject, QProcess, QTimer
 
+from ruff_implementation.diagnostic_layer import configure_document, paint_document
 from ruff_implementation.type_client import TypeClient
 from ruff_implementation.type_diagnostics import TypeVersions, convert_types
-from ruff_implementation.diagnostic_layer import configure_document, paint_document
-
 
 
 class ProviderBridge(QObject):

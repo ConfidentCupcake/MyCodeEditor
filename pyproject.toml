@@ -76,6 +76,8 @@ extend-exclude = ["resources_rc.py", "build", "dist", ".venv", "venv", "__pycach
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
+extend-select = ["ARG"]
+dummy-variable-rgx = "^_$"
 ignore = ["E501"]
 fixable = ["ALL"]
 unfixable = []
@@ -101,4 +103,3 @@ known-first-party = [
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
-docstring-code-format = true
