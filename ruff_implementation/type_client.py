@@ -83,6 +83,8 @@ class TypeClient(RuffLspClient):
             return
         
         self.position_encoding = "utf-16"
+        info = result.get("serverInfo", {})
+        self.server_version = str(info.get('version') or 'Not reported') if isinstance(info, dict) else 'Not reported'
         self.notify("initialized", {})
         self._initialized = True
         self.notify("workspace/didChangeConfiguration", {"settings": self.configuration()})

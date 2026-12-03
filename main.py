@@ -62,6 +62,7 @@ from ruff_implementation.ruff_diagnostics_model import RuffSeverity
 from ruff_implementation.ruff_lsp_client import RuffLspClient
 from ruff_implementation.ruff_lsp_controller import RuffLspController
 from ruff_implementation.spelling import SpellingProvider
+from ruff_implementation.service_health import ServiceHealth
 from side_bar_widgets.breadcrumbs import Breadcrumbs
 from side_bar_widgets.code_outline import CodeOutlineTree
 from side_bar_widgets.empty_states import EmptyState
@@ -261,6 +262,7 @@ class MainWindow(QMainWindow):
         self._install_problems()
         self.providers = ProviderBridge(self)
         self.spelling = SpellingProvider(self)
+        self.service_health = ServiceHealth(self)
         self._install_command_palette()
         
         self.outline_empty = EmptyState(self.outline_tree, 'No outline entries.\nOpen a document with headings or declarations.')
@@ -3404,6 +3406,7 @@ class MainWindow(QMainWindow):
         else:
             # Compatibility until Fix 5 replaces PythonRunner.
             self.python_runner.stop()
+        self.service_health.shutdown()
         self.spelling.shutdown()
         self.providers.shutdown()
         self.ruff_lsp_client.shutdown()
