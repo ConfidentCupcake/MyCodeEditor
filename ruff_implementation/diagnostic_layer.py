@@ -15,7 +15,7 @@ class DiagnosticLayer:
     def __init__(self, editor, provider: str) -> None:
         """Configure only this provider's styles on one live QScintilla view."""
         self.editor = editor
-        self.indicators = ({DiagnosticSeverity.ERROR: 24, DiagnosticSeverity.WARNING: 25, DiagnosticSeverity.INFORMATION: 26} if provider == "basedpyright" else {severity: 28 for severity in DiagnosticSeverity})
+        self.indicators = ({DiagnosticSeverity.ERROR: 24, DiagnosticSeverity.WARNING: 25, DiagnosticSeverity.INFORMATION: 26} if provider == "basedpyright" else {severity: (29 if provider == 'identifier-spelling' else 28) for severity in DiagnosticSeverity})
         colors =  {DiagnosticSeverity.ERROR: "#ff5c57", DiagnosticSeverity.WARNING: "#ffbd2e", DiagnosticSeverity.INFORMATION: "#55aaff"}
         
         for severity, indicator in self.indicators.items():

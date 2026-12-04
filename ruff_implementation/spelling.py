@@ -97,16 +97,19 @@ class SpellingProvider(QObject):
         for uri, key in self.live.items():
             replacement = current.get(uri)
             if replacement is None or replacement[:2] != key[:2] or replacement[:4] != key[:4]:
-                self.window.diagnostics_manager.clear_collection("spelling", uri)
-                paint_document(key[0], "spelling", [])
+                for provider in ('spelling', 'identifier-spelling'):
+                    self.window.diagnostics_manager.clear_collection(provider, uri)
+                    paint_document(key[0], provider, [])
                 self.observed.pop(uri, None)
                 self.done.pop(uri, None)
         self.live = current
         for uri, key in current.items():
             configure_document(key[0], "spelling")
+            configure_document(key[0], 'identifier-spelling')
             if uri not in self.observed or self.observed[uri][0] != key:
                 self.observed[uri] = (key, now + 0.650)
-                self.window.diagnostics_manager.clear_collection("spelling", uri)
+                for provider in ('spelling', 'identifier-spelling'):
+                    self.window.diagnostics_manager.clear_collection(provider, uri)
         if self.job is not None:
             future, uri, key, cancelled = self.job
             if current.get(uri) != key:
@@ -143,9 +146,13 @@ class SpellingProvider(QObject):
             self.window.statusBar().showMessage("Spelling is waiting for complete Python tokens.", 3000)
             return
         doc, owner, revision, markdown, root, generation = key
-        rows = [Diagnostic("spelling", uri, doc.path, SourceRange(Position(line,start), Position(line, end)), DiagnosticSeverity.INFORMATION, "spelling", f"Unknown word: {word}", revision) for line, start, end, word in result.findings] 
-        self.window.diagnostics_manager.replace("spelling", uri, rows)
-        paint_document(doc, "spelling", rows)
+        for provider, findings in (('spelling', result.findings), ('identifier-spelling', result.identifier_findings)):
+            rows = [Diagnostic(provider, uri, doc.path, 
+                SourceRange(Position(line,start), Position(line, end)), 
+                DiagnosticSeverity.INFORMATION, provider, f"Unknown word: {word}", 
+                revision, {'word': word}) for line, start, end, word in findings] 
+            self.window.diagnostics_manager.replace(provider, uri, rows)
+            paint_document(doc, provider, rows)
         if result.limited:
             self.window.statusBar().showMessage("Spelling displays the first 500 findings in this document.", 6000)
             
