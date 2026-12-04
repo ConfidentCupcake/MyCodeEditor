@@ -39,7 +39,7 @@ def server_reply(message: Any, settings: dict[str, Any], folders: list[dict]) ->
     Configuration items preserve request orders. Missing sections produce null.
     Unknown methods receive MethodNotFound, rather than false acknowledgement.
     Invalid configuration parameters receive InvalidParams, never an exception
-    in the GUI event loop. Repsonses nad notifications go to the base router.
+    in the GUI event loop. Reponsed and notifications go to the base router.
     """
     if (not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or "id" not in message or not isinstance(message.get("method"), str) or type(message["id"]) not in (int, str)):
         return None

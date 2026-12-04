@@ -23,6 +23,8 @@ class SpellingResult:
     findings: tuple[tuple[int, int, int, str], ...]
     complete: bool = True
     limited: bool = False
+    identifier_findings: tuple[tuple[int, int, int, str], ...] = ()
+    
 
 
 @lru_cache(maxsize=1)
@@ -185,5 +187,10 @@ def scan(source: str, markdown: bool, root: Path, cancelled) -> SpellingResult:
     allow = frozenset()
     if path.exists():
         allow = frozenset(line.strip().casefold() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#"))
-    return check_words(source, markdown, allow=allow, cancelled=cancelled)
+    prose = check_words(source, markdown, allow=allow, cancelled=cancelled)
+    if markdown:
+        return prose
+    from ruff_implementation.identifier_spelling import inspect_identifiers
+    identifiers = inspect_identifiers(source, allow=allow, cancelled=cancelled)
+    return SpellingResult(prose.findings, prose.complete and identifiers.complete, prose.limited or identifiers.limited, identifiers.findins)
         

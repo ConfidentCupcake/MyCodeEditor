@@ -63,6 +63,7 @@ from ruff_implementation.ruff_lsp_client import RuffLspClient
 from ruff_implementation.ruff_lsp_controller import RuffLspController
 from ruff_implementation.spelling import SpellingProvider
 from ruff_implementation.service_health import ServiceHealth
+from ruff_implementation.identifier_spelling import add_project_word
 from side_bar_widgets.breadcrumbs import Breadcrumbs
 from side_bar_widgets.code_outline import CodeOutlineTree
 from side_bar_widgets.empty_states import EmptyState
@@ -3787,7 +3788,7 @@ class MainWindow(QMainWindow):
         action.setObjectName("workbench.command_palette")
         action.setShortcut("Ctrl+Shift+L")
         action.triggered.connect(self.command_palette.open_palette)
-        # Discovery runs afain when opened, so rebuilt Recent Files entries stay valid.
+        # Discovery runs again when opened, so rebuilt Recent Files entries stay valid.
         self.command_registry.refresh_menus(self.menuBar())
         
     def _install_problems(self) -> None:
@@ -3801,12 +3802,13 @@ class MainWindow(QMainWindow):
         self.problems_dock.hide()
         self.diagnostics_manager.changed.connect(self.problems_panel.set_diagnostics)
         self.problems_panel.diagnosticActivated.connect(self._open_problem)
+        self.problems_panel.dictionaryRequested.connect(self._add_spelling_word)
         menu = self.menuBar().addMenu("Diagnostics")
         menu.addAction(self.problems_dock.toggleViewAction())
         menu.addAction("Reload Spelling").triggered.connect(lambda: self.spelling.reload())
         
     def _publish_problems(self, editor: Any, rows: Any) -> None:
-        """Convert Ruff records into generic diafnostics without losing their raw payload."""
+        """Convert Ruff records into generic diagnostics without losing their raw payload."""
         controller = editor.ruff_lsp 
         if controller is None or controller._closed:
             return
@@ -3822,10 +3824,31 @@ class MainWindow(QMainWindow):
         # Replace one provider/URI colleciton, retaining other providers' rows.
         self.diagnostics_manager.replace("ruff", controller.uri, values)
         
+    def _add_spelling_word(self, diagnostic: Any) -> None:
+        """Approve one current finding explicitly; never learn identifiers on typing."""
+        if diagnostic.provider not in ('spelling', 'identifier-spelling'):
+            return
+        key = self.spelling.buffers().get(diagnostic.uri)
+        if key is None or key[2] != diagnostic.revision or key[4] != self._workspace_root:
+            self.statusBar().showMessage('This spelling finding is no longer current.', 4000)
+            return
+        data = diagnostic.provider_data
+        word = data.get('word') if isinstance(data, dict) else None
+        if not isinsctance(word, str):
+            return
+        try:
+            added = add_project_word(self._workspace_root, word)
+        except (OSError, UnicodeError, ValueError) as error:
+            self.statusBar().showMessage(f'Could not update project directory: {error}', 8000)
+            return
+        self.spelling.reload()
+        self.statusBar().showMessage(f'{word}: ' + ('added to project directory' if added else 'already accepted'), 4000)
+    
+        
     def _open_problem(self, diagnostic: Any) -> None:
         """Navigate to a live URI owner, including an unsaved Python document."""
         point = diagnostic.source_range.start
-        if diagnostic.provider == "spelling":
+        if diagnostic.provider == ("spelling", 'identifier-spelling'):
             key = self.spelling.buffers().get(diagnostic.uri)
             if key is None or key[2] != diagnostic.revision:
                 self.statusBar().showMessage("This spelling result is no longer current.", 4000)
