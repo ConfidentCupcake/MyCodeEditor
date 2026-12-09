@@ -22,7 +22,6 @@ import markdown
 from PyQt5.Qsci import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
-from PyQt5.QtWebEngineWidgets import QWebEngineView
 from PyQt5.QtWidgets import *
 
 import resources_rc  # noqa: F401 - register resources generated from icons/resources.qrc
@@ -33,7 +32,8 @@ from code_intelligence.document_state import DirtyViews, DocumentStateStore
 from code_intelligence.file_watch_service import FileWatchService
 from code_intelligence.find_replace import FindReplaceBar
 from code_intelligence.locations_panel import LocationsPanel
-from code_intelligence.multi_tab_view import MultiTabView
+from code_intelligence.detachable_tabs import DetachableTabView
+from code_intelligence.document_page import DocumentPage
 from code_intelligence.performance import timed
 from code_intelligence.performance_ui import PerformanceTools
 from code_intelligence.snippet_catalog import SnippetCatalog
@@ -374,10 +374,6 @@ class MainWindow(QMainWindow):
 
         self.set_up_console_dock()
 
-        self._preview_ready = False
-        self.preview.loadFinished.connect(self._on_preview_loaded)
-        base = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{self._preview_css}</style></head><body><div id="content"></div></body></html>"""
-        self.preview.setHtml(base)
         self.statusBar().setFont(self.window_font)
         self.statusBar().setStyleSheet("""
                 color: #CCCCCC;
@@ -1531,22 +1527,17 @@ class MainWindow(QMainWindow):
         # If showing, restore the splitter sizes so the panel has width
         if not currently_visible:
             # Give the sidebar 250px, let the editor and preview share the rest
-            self.hs_split.setSizes([250, 575, 575])
+            self.hs_split.setSizes([250, 1150])
         else:
             # Collapsing: set sidebar with to 0
-            self.hs_split.setSizes([0, 575, 575])
+            self.hs_split.setSizes([0, 1400])
 
     def toggle_preview(self):
-        """Hide/Show the Markdown preview panel."""
-        currently_visible = self.preview.isVisible()
-        self.preview.setVisible(not currently_visible)
-
-        if currently_visible:
-            # Hiding preview: give all space to sidebar + editor
-            self.hs_split.setSizes([250, 850, 0])
-        else:
-            # Showing preview: restore even split
-            self.hs_split.setSizes([250, 575, 575])
+        """Cycle only the active Markdown tab's source/split/preview mode."""
+        page = self.tab_view.pages.get(self.current_editor())
+        if page and page.web:
+            index = page.MODES.index(page.mode)
+            page.set_mode(page.MODES[(index + 1) % len(page.MODES)])
 
     def toggle_console(self):
         """Hide/show the Python console dock."""
@@ -2106,7 +2097,7 @@ class MainWindow(QMainWindow):
         body.setSpacing(0)
         body_frame.setLayout(body)
 
-        self.tab_view = MultiTabView(self)
+        self.tab_view = DetachableTabView(self, page_factory=self._make_document_page)
         self.tab_view.setContentsMargins(0, 0, 0, 0)
         self.tab_view.currentEditorChanged.connect(self._on_current_editor_changed)
         self.tab_view.closeEditorRequested.connect(self.close_editor)
@@ -2115,8 +2106,6 @@ class MainWindow(QMainWindow):
 
         # editor_container = QWidget()
         # editor_layout = QStackedWidget(editor_container)
-
-        self.preview = QWebEngineView()
 
         # --- Setup for the Sidebar
         self.side_bar = QFrame()
@@ -2271,9 +2260,8 @@ class MainWindow(QMainWindow):
         self.editor_stack.setCurrentWidget(self.welcome_page)
         
         self.hs_split.addWidget(self.editor_stack)
-        self.hs_split.addWidget(self.preview)
         self.hs_split.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.hs_split.setSizes([300, 550, 550])
+        self.hs_split.setSizes([250, 1150])
         body.addWidget(self.hs_split)
         body_frame.setLayout(body)
 
@@ -2309,6 +2297,9 @@ class MainWindow(QMainWindow):
         others = menu.addAction("Close Others")
         right = menu.addAction("Close to the Right")
         duplicate = menu.addAction("Duplicate View Right")
+        detach = menu.addAction("Detach Tab")
+        attach = menu.addAction("Attach to Main Window")
+        attach.setEnabled(group.host is not None)
         copy = menu.addAction("Copy Path")
         reveal = menu.addAction("Reveal in File Manager")
         selected = menu.exec_(group.mapToGlobal(position))
@@ -2325,6 +2316,10 @@ class MainWindow(QMainWindow):
                         break
         elif selected is duplicate:
             self._duplicate_view(view)
+        elif selected is detach:
+            self.tab_view.detach_editor(view)
+        elif selected is attach:
+            self.tab_view.attach_editor(view)
         elif selected is copy:
             self._copy_tab_path(view)
         elif selected is reveal:
@@ -2586,7 +2581,7 @@ class MainWindow(QMainWindow):
             # Restore splitter sizes if the side panel was hidden (width 0)
             sizes = self.hs_split.sizes()
             if sizes and sizes[0] == 0:
-                self.hs_split.setSizes([300, 550, 550])
+                self.hs_split.setSizes([250, 1150])
 
     def tree_view_context_menu(self, pos): ...
 
@@ -2980,21 +2975,16 @@ class MainWindow(QMainWindow):
             self.outline_tree.clear()
 
         if isinstance(editor, MarkdownEditor):
-            self.preview.show()
             self.render_preview()
-        else:
-            self.preview.hide()
 
     def change_editor_python(self):
         self.python_editor_active = True
         self._swap_editor(PythonEditor)
-        self.preview.hide()
         self.statusBar().showMessage("Python-Editor applied", 2000)
 
     def change_editor_markdown(self):
         self.python_editor_active = False
         self._swap_editor(MarkdownEditor)
-        self.preview.show()
         QTimer.singleShot(0, self.render_preview)
         self.statusBar().showMessage("Markdown-Editor applied", 2000)
 
@@ -3019,41 +3009,25 @@ class MainWindow(QMainWindow):
     
     @timed("gui.markdown_render")
     def render_preview(self):
-        """Render only sanitized Markdown into the already loaded shell."""
-        editor = self.current_editor()
-
-        if not isinstance(editor, MarkdownEditor) or not self._preview_ready:
-            return
-
-        safe_body = self._render_markdown_safely(editor.text())
-        # json.dumps creats a valid JavaScript string literal. Never interpolate
-        # document text directly into JavaScript source.
-        payload = json.dumps(safe_body)
-        script = f'document.getElementById("content").innerHTML = {payload};'
-        self.preview.page().runJavaScript(script)
-
-    def _on_preview_loaded(self, ok):
-        """Enable rendering only when the fixed preview shell loads."""
-        self._preview_ready = bool(ok)
-        if self._preview_ready:
-            self.render_preview()
-        else:
-            self.statusBar().showMessage("Markdown preview failed to load.", 4000)
-    
+        """Request a render on the active document page only."""
+        page = self.tab_view.pages.get(self.current_editor())
+        if page:
+            page.request_render()
+            
+        
+    def _make_document_page(self, editor):
+        """Keep the existing sanitizer and CSS, with one browser per Markdown view."""
+        editor._workspace_window = self
+        renderer = self._render_markdown_safely if isinstance(editor, MarkdownEditor) else None
+        return DocumentPage(editor, renderer, self._preview_css)
+        
+        
     @timed("gui.preview_scroll")
     def sync_scroll(self, editor):
-        if not self._preview_ready or editor is not self.current_editor():
-            return
-        total = editor.lines()
-        visible = editor.SendScintilla(2370)
-        first = editor.firstVisibleLine()
-        denom = max(total - visible, 1)
-        ratio = min(max(first / denom, 0.0), 1.0)
-        js = f"""
-        var h = document.documentElement.scrollHeight - window.innerHeight;
-        window.scrollTo(0, h * {ratio});
-        """
-        self.preview.page().runJavaScript(js)
+        """Scroll the preview  belonging to this editor, including detach views."""
+        page = self.tab_view.pages.get(editor)
+        if page:
+            page.sync_scroll()
 
     def _convert_current_tab(self, EditorClass):
         return self._convert_editor(self.current_editor(), EditorClass)
@@ -3092,6 +3066,7 @@ class MainWindow(QMainWindow):
                 self._apply_editor_settings(new, self._current_settings)
                 self._connect_editor(new)
                 self.tab_view.add_editor(new, "", group)
+                self.tab_view.set_mode(new, self.tab_view.mode_for(view))
                 group.tabBar().moveTab(group.indexOf(new), position)
                 new.setCursorPosition(*view.getCursorPosition())
                 if view.hasSelectedText():
@@ -3431,7 +3406,7 @@ class MainWindow(QMainWindow):
         """Persist one file identity with multiple independently positioned view records."""
         if not self.settings.value("restore_tabs", True, type=bool):
             return
-        groups = list(self.tab_view.groups())
+        groups = self.tab_view.attached_groups()
         views = self.tab_view.all_editors()
         records = []
         active = None
@@ -3443,7 +3418,8 @@ class MainWindow(QMainWindow):
                 active = len(records)
             line, column = view.getCursorPosition()
             records.append({"path": str(document.path.absolute()), "python": isinstance(view, PythonEditor),
-                           "group": groups.index(self.tab_view.group_for_editor(view)),
+                           "group": groups.index(self.tab_view.group_for_editor(view)) if self.tab_view.group_for_editor(view) in groups else 0,
+                           "markdown_mode": self.tab_view.mode_for(view),
                            "line": line, "column": column, "scroll": view.firstVisibleLine(),
                            "pinned": self.documents.tab(view).pinned})
         self.settings.setValue("session", json.dumps({"tabs": records, "active_view": active, "python_mode": self.python_editor_active}))
@@ -3486,6 +3462,7 @@ class MainWindow(QMainWindow):
             if view is None:
                 continue
             self.documents.tab(view).pinned = item.get("pinned") is True
+            self.tab_view.set_mode(view, item.get("markdown_mode", "split"))
             line, column, scroll = (item.get(name, 0) for name in ("line", "column", "scroll"))
             if all(type(value) is int and value >= 0 for value in (line, column, scroll)):
                 view.setCursorPosition(min(line, view.lines() - 1), column)
@@ -3677,6 +3654,7 @@ class MainWindow(QMainWindow):
         if group is None:
             group = self.tab_view._create_group(after=self.tab_view.group_for_editor(source))
         self.tab_view.add_editor(view, "", group)
+        self.tab_view.set_mode(view, self.tab_view.mode_for(source))
         view.setCursorPosition(*source.getCursorPosition())
         self._refresh_document_titles(document)
         return view
@@ -4100,7 +4078,6 @@ class MainWindow(QMainWindow):
         self.editor_stack.setCurrentWidget(self.welcome_page if empty else self.tab_view)
         if empty:
             self.welcome_page.refresh(self.recent_files, self.settings.value("recent_projects", [], type=list))
-            self.preview.hide()
     
     
     def _welcome_open_file(self, path):
