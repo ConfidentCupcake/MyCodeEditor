@@ -277,7 +277,7 @@ class PythonEditor(QsciScintilla):
         from PyQt5.QtGui import QContextMenuEvent
         #A mirrored view routes fixes through the sole document synchronizer
         controller = self.ruff_lsp
-        store = getattr(self.window(), "documents", None)
+        store = getattr(getattr(self, "_workspace_window", self.window()), "documents", None)
         
         if controller is None and store is not None and self in store.documents:
             controller = getattr(store.document(self).analysis_owner, "ruff_lsp", None)
@@ -543,7 +543,7 @@ class PythonEditor(QsciScintilla):
         """Find semantic references usint the selected project's interpreter and root."""
         if self._shutting_down or not self.is_python_file:
             return
-        window = self.window()
+        window = getattr(self, "_workspace_window", self.window())
         self._reference_request_path = self.full_path
         line, column = self.getCursorPosition()
         self.references_finder.find_references(line + 1, column, self.text(), str(self.full_path) if self.full_path else None, str(window._workspace_root), window.python_runner.interpreter)
