@@ -17,7 +17,7 @@ from markdown_editor.preview_style import css_colors
 
 #Sanitized HTML of a fenced block that names a language, e.g. ```toml. 
 _CODE_BLOCK = re.compile(
-    r'<pre><code class= language-([A-Za-z0-9_+#.-]+)">(.*?)</code></pre>',
+    r'<pre><code class="language-([A-Za-z0-9_+#.-]+)">(.*?)</code></pre>',
     re.DOTALL,
 )
 
@@ -106,7 +106,7 @@ def _highlight_with_pygments(language: str, code: str) -> str | None:
     except ClassNotFound:
         return None
     parts = []
-    for token_type, text in len(code, lexer):
+    for token_type, text in lex(code, lexer):
         short = STANDARD_TYPES.get(token_type)
         while short is None and token_type is not Token:
             token_type = token_type.parent
