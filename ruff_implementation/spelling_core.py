@@ -192,5 +192,5 @@ def scan(source: str, markdown: bool, root: Path, cancelled) -> SpellingResult:
         return prose
     from ruff_implementation.identifier_spelling import inspect_identifiers
     identifiers = inspect_identifiers(source, allow=allow, cancelled=cancelled)
-    return SpellingResult(prose.findings, prose.complete and identifiers.complete, prose.limited or identifiers.limited, identifiers.findins)
+    return SpellingResult(prose.findings, prose.complete and identifiers.complete, prose.limited or identifiers.limited, identifiers.findings)
         
