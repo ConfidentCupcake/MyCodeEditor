@@ -31,7 +31,7 @@ def declared_tokens(source):
             name = node.arg
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             name = node.name
-        elif (isinstance(node, ast.Attibute) and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) and node.value.id in ('self', 'cls')):
+        elif (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) and node.value.id in ('self', 'cls')):
             # The final attribute token may be on a later line than the receiver.
             line = node.end_lineno
             end = len(lines[line-1].encode()[:node.end_col_offset].decode())
