@@ -25,6 +25,7 @@ class DocumentPage(QWidget):
         self.stopped = False
         self.web = None
         self.buttons = []
+        self.css = css
         
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -59,7 +60,7 @@ class DocumentPage(QWidget):
             self.splitter.addWidget(self.web)
             self.web.loadFinished.connect(self.loaded)
             self.web.setHtml('<!doctype html><html><head><meta charset="utf-8">'
-                             f'<style>{css}</style></head><body><div id="content"></div></body></html>')
+                             f'<style id="preview-style">{css}</style></head><body><div id="content"></div></body></html>')
             editor.textChanged.connect(self.request_render)
         layout.addWidget(self.splitter)
         self.set_mode(self.mode, focus=False)
@@ -87,7 +88,16 @@ class DocumentPage(QWidget):
     def loaded(self, ok):
         """Render only after this page's HTML shell has loaded."""
         self.ready = bool(ok)
+        # A theme change may have arrived while the shell was still loading.
+        self.set_css(self.css)
         self.request_render()
+        
+    def set_css(self, css):
+        """Replace the preview style-sheet in place; content and scroll position stay."""
+        self.css = css
+        if self.web and self.ready:
+            self.web.page().runJavaScript(
+                f'document.getElementById("preview-style").textContent = {json.dumps(css)};')
         
     def request_render(self):
         """Mark stale content; debounce only visible preview work."""

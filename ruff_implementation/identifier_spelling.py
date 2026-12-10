@@ -1,8 +1,8 @@
 # Inspect declared Python names; never treat the directory as a symbol resolver.
 import ast
 import io
-from pathlib import Path
 import tokenize
+from pathlib import Path
 
 from ruff_implementation.spelling_core import IGNORED, SpellingResult, dictionary, pieces
 

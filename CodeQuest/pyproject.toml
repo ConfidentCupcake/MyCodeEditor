@@ -1,0 +1,20 @@
+[project]
+name = "code-quest"
+version = "0.1.0"
+description = "A game that teaches Python, lexers, parsers and PyQt"
+requires-python = ">=3.11"
+dependencies = [
+    "PyQt5>=5.15,<6",
+    "QScintilla>=2.14,<3",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+

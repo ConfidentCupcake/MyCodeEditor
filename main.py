@@ -28,12 +28,12 @@ import resources_rc  # noqa: F401 - register resources generated from icons/reso
 from code_intelligence.breadcrumb_symbols import scope_ranges
 from code_intelligence.command_palette import CommandPaletteDialog
 from code_intelligence.command_registry import CommandRegistry
+from code_intelligence.detachable_tabs import DetachableTabView
+from code_intelligence.document_page import DocumentPage
 from code_intelligence.document_state import DirtyViews, DocumentStateStore
 from code_intelligence.file_watch_service import FileWatchService
 from code_intelligence.find_replace import FindReplaceBar
 from code_intelligence.locations_panel import LocationsPanel
-from code_intelligence.detachable_tabs import DetachableTabView
-from code_intelligence.document_page import DocumentPage
 from code_intelligence.performance import timed
 from code_intelligence.performance_ui import PerformanceTools
 from code_intelligence.snippet_catalog import SnippetCatalog
@@ -45,6 +45,7 @@ from cozy.cat_controller import CatController
 from git_implementation.git_service import GitService
 from git_ui.commit_graph import CommitGraphPanel
 from markdown_editor.markdowneditor import MarkdownEditor
+from markdown_editor.preview_style import build_preview_css, palette_from_theme
 from markdown_python_editor import __version__
 from markdowneditor_assets import asset_path
 from markdowneditor_assets.icon_provider import themed_icon
@@ -57,13 +58,13 @@ from ruff_implementation.diagnostics_model import (
     Position,
     SourceRange,
 )
+from ruff_implementation.identifier_spelling import add_project_word
 from ruff_implementation.provider_bridge import ProviderBridge
 from ruff_implementation.ruff_diagnostics_model import RuffSeverity
 from ruff_implementation.ruff_lsp_client import RuffLspClient
 from ruff_implementation.ruff_lsp_controller import RuffLspController
-from ruff_implementation.spelling import SpellingProvider
 from ruff_implementation.service_health import ServiceHealth
-from ruff_implementation.identifier_spelling import add_project_word
+from ruff_implementation.spelling import SpellingProvider
 from side_bar_widgets.breadcrumbs import Breadcrumbs
 from side_bar_widgets.code_outline import CodeOutlineTree
 from side_bar_widgets.empty_states import EmptyState
@@ -84,9 +85,23 @@ MARKDOWN_ALLOWED_TAGS = frozenset(
     | {
         "p","pre","code","h1","h2","h3","h4","h5","h6",
         "br","hr","blockquote","ul","ol","li","table","thead",
-        "tbody","tr","th","td","img","del","sup","sub",
+        "tbody","tr","th","td","img","del","sup","sub", "div",
     }
 )
+
+# Classes written by the admonition extension (!!! note). Any other class
+# value on <div>/<p> is removed, so documents cannot borrow preview styles.
+ADMONITION_CLASSES = frozenset({
+    "admonition", "admonition-title", "note", "tip", "hint", "important",
+    "warning", "caution", "attention", "danger", "error",
+})
+
+def _allow_admonition_class(_: str, name: str, value: str) -> bool:
+    """bleach attribute filer: keep class only when every woed is an admonition class.
+    
+    bleach class is a (tag, name, value); the tag is not needed, so its named _.
+    """
+    return name == "class" and set(value.split()) <= ADMONITION_CLASSES
 
 MARKDOWN_ALLOWED_ATTRIBUTES = {
     "a": ["href", "title"],
@@ -94,6 +109,8 @@ MARKDOWN_ALLOWED_ATTRIBUTES = {
     "code": ["class"],
     "th": ["align"],
     "td": ["align"],
+    "div": _allow_admonition_class,
+    "p": _allow_admonition_class,
 }
 MARKDOWN_ALLOWED_PROTOCOLS = frozenset({"http", "https", "mailto"})
 
@@ -245,13 +262,7 @@ class MainWindow(QMainWindow):
                 "meta",
             ]
         )
-        self._preview_css = """
-           body { font-family: sans-serif; max-width: 800px; margin: 2em auto 0;
-                  padding: 0 1em 4em; background:#1e1f22; color:#dcdfe4; }
-           h1,h2 { border-bottom:1px solid #444; padding-bottom:.3em; }
-           code { background:#1e1f22; padding:2px 5px; border-radius:3px; }
-           pre { background:#1e1f22; padding:1em; border-radius:6px; overflow-x:auto; }
-           """
+        self._preview_css = build_preview_css()
         self.init_ui()
         self.performance_tools = PerformanceTools(self)
         self._install_minimap()
@@ -1767,6 +1778,7 @@ class MainWindow(QMainWindow):
 
         for editor in self.tab_view.all_editors():
             self._apply_editor_settings(editor, settings)
+        self._apply_preview_theme(settings)
 
         if settings["interpreter"]:
             previous = self.python_runner.interpreter
@@ -1774,6 +1786,19 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Interpreter: {self.python_runner.interpreter}", 3000)
             if previous != settings["interpreter"] and hasattr(self, "ruff_lsp_client"):
                 self._restart_ruff(settings["interpreter"])
+                
+    
+    def _apply_preview_theme(self, settings: dict) -> None:
+        """Rebuild the preview style-sheet from the active theme and push it to every page.
+        
+        tab_view.pages also holds pages in detached windows. New pages read
+        self._preview_css in _make_document_page(), so they start with it too.
+        """
+        theme_path = self._theme_path(settings.get("theme"))
+        palette = palette_from_theme(theme_path, settings.get("paper-color") or None)
+        self._preview_css = build_preview_css(palette)
+        for page in self.tab_view.pages.values():
+            page.set_css(self._preview_css)
 
     def set_hacker_mode(self, on: bool):
         """
