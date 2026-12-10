@@ -10,9 +10,9 @@ from pathlib import Path
 from PyQt5.Qsci import QsciLexerCustom
 from PyQt5.QtGui import QColor, QFont
 
-from markdowneditor_assets import asset_path
-from code_intelligence.performance import timed
 from code_intelligence.lexer_cache import PythonCheckpointCache
+from code_intelligence.performance import timed
+from markdowneditor_assets import asset_path
 
 try:
     import lexer_fast as _fast
@@ -43,6 +43,36 @@ _STDLIB_MODULES = frozenset((
     "importlib", "warnings", "statistics", "decimal", "fractions",
     "array", "bisect", "heapq", "operator", "pprint", "weakref",
 ))
+
+# Style id -> theme style name. The position in this tuple IS the style id that
+# _py_style_chunk / lexer_fast.style_chunk return (0 = default ... 27 = docstring).
+PYTHON_STYLE_NAMES = (
+    "default", "keyword", "types", "string", "keyargs",
+    "brackets", "comments", "constants", "functions",
+    "classes", "function_def", "decorator",
+    "operators", "magic_methods", "numbers",
+    "self_cls", "builtins", "parameters",
+    "class_reference", "instance_field", "instance_method",
+    "static_field", "static_method", "function_call",
+    "local_variable", "comma", "module_name", "docstring",
+)
+
+_BUILTIN_NAMES = tuple(
+    [name for name, obj in vars(builtins).items()
+     if isinstance(obj, (types.BuiltinFunctionType, type))]
+    + list(_STDLIB_MODULES)
+)
+
+_MAGIC_METHODS = frozenset({
+    "__init__", "__str__", "__repr__", "__len__", "__iter__",
+    "__next__", "__enter__", "__exit__", "__call__", "__getattr__",
+    "__setattr__", "__delattr__", "__getitem__", "__setitem__",
+    "__delitem__", "__contains__", "__add__", "__sub__", "__mul__",
+    "__div__", "__truediv__", "__floordiv__", "__mod__", "__pow__",
+    "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__",
+    "__hash__", "__bool__", "__new__", "__class__", "__del__",
+    "__name__", "__doc__", "__dict__", "__module__",
+})
 
 
 # ---------------------------------------------------------------------------
@@ -862,6 +892,18 @@ def _py_style_chunk(text, start, end, prev_state, keywords, builtins, magic_meth
                                  expect_docstring, at_class_body)
     return (final_state, results)
 
+def style_python_source(source: bytes) -> list[tuple[int, int]]:
+    """Style one complete Python snippet without an editor.
+    
+    Returns the same (byte_length, style_id) runs PyCustomLexer paints, so the
+    Markdown preview colors ```python blocks exactly like the editor does.
+    The compiled style declares its word lists as `set`, so real sets are passed
+    here; a frozenset would raise TypeError.
+    """
+    styler = _cython_style if _HAS_CYTHON else _py_style_chunk
+    _, tokens = styler(source, 0, len(source), 0, set(keyword.kwlist), set(_BUILTIN_NAMES), set(_MAGIC_METHODS))
+    return tokens
+
 
 class NeutronLexer(QsciLexerCustom):
     def __init__(self, language_name, editor, theme=None, paper=None):
@@ -932,16 +974,7 @@ class NeutronLexer(QsciLexerCustom):
         self.MODULE_NAME = 26
         self.DOCSTRING = 27
 
-        self.default_names = [
-            "default", "keyword", "types", "string", "keyargs",
-            "brackets", "comments", "constants", "functions",
-            "classes", "function_def", "decorator",
-            "operators", "magic_methods", "numbers",
-            "self_cls", "builtins", "parameters",
-            "class_reference", "instance_field", "instance_method",
-            "static_field", "static_method", "function_call",
-            "local_variable", "comma", "module_name", "docstring",
-        ]
+        self.default_names = list(PYTHON_STYLE_NAMES)
 
         self.font_weights = {
             "thin": QFont.Thin,
@@ -1132,10 +1165,8 @@ class PyCustomLexer(NeutronLexer):
         super(PyCustomLexer, self).__init__("Python", editor, theme=theme,
                                             paper=paper)
         self.setKeywords(keyword.kwlist)
-        self.setBuiltinNames([
-            name for name, obj in vars(builtins).items()
-            if isinstance(obj, (types.BuiltinFunctionType, type))
-        ] + list(_STDLIB_MODULES))
+        self.setBuiltinNames(list(_BUILTIN_NAMES))
+        
         self._keyword_set = set(keyword.kwlist)
         self._builtin_set = set(self.builtin_names)
         # Paper comes from the theme's editor section (or the Settings
@@ -1144,16 +1175,7 @@ class PyCustomLexer(NeutronLexer):
             self.theme_json["theme"].get("editor", {}).get(
                 "paper-color", "#1e1f22"))
             if self.paper_override is None else self.paper_override)
-        self._magic_set = {
-            "__init__", "__str__", "__repr__", "__len__", "__iter__",
-            "__next__", "__enter__", "__exit__", "__call__", "__getattr__",
-            "__setattr__", "__delattr__", "__getitem__", "__setitem__",
-            "__delitem__", "__contains__", "__add__", "__sub__", "__mul__",
-            "__div__", "__truediv__", "__floordiv__", "__mod__", "__pow__",
-            "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__",
-            "__hash__", "__bool__", "__new__", "__class__", "__del__",
-            "__name__", "__doc__", "__dict__", "__module__",
-        }
+        self._magic_set = set(_MAGIC_METHODS)
         self._prev_state = 0
         self._checkpoints = PythonCheckpointCache()
         self._source_dirty = True

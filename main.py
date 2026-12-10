@@ -45,7 +45,8 @@ from cozy.cat_controller import CatController
 from git_implementation.git_service import GitService
 from git_ui.commit_graph import CommitGraphPanel
 from markdown_editor.markdowneditor import MarkdownEditor
-from markdown_editor.preview_style import build_preview_css, palette_from_theme
+from markdown_editor.preview_highlights import code_css, highlight_code_blocks
+from markdown_editor.preview_style import build_preview_css, palette_from_theme, theme_styles
 from markdown_python_editor import __version__
 from markdowneditor_assets import asset_path
 from markdowneditor_assets.icon_provider import themed_icon
@@ -253,7 +254,6 @@ class MainWindow(QMainWindow):
         self.md = markdown.Markdown(
             extensions=[
                 "extra",
-                "codehilite",
                 "toc",
                 "sane_lists",
                 "nl2br",
@@ -1796,7 +1796,7 @@ class MainWindow(QMainWindow):
         """
         theme_path = self._theme_path(settings.get("theme"))
         palette = palette_from_theme(theme_path, settings.get("paper-color") or None)
-        self._preview_css = build_preview_css(palette)
+        self._preview_css = build_preview_css(palette) + code_css(theme_styles(theme_path))
         for page in self.tab_view.pages.values():
             page.set_css(self._preview_css)
 
@@ -3017,13 +3017,13 @@ class MainWindow(QMainWindow):
         """
         Convert Markdown and remove active/untrusted HTML.
 
-        Python-Markdown deliberately preserves raw HTML. The preview is a QWebEngine page, so raw
-        event handlers or script elements would be active content.
-        Bleack applies a small, explicit allowlist before the result reaches innerHTML.
+        Bleach applies a small, explicit allowlist before the result reaches innerHTML.
+        Code blocks are colored AFTER cleaning: the highlighter escapes every piece of
+        code itself, so bleach never has to allow <span> or class from the document.
         """
         self.md.reset()
         rendered = self.md.convert(source)
-        return bleach.clean(
+        cleaned=  bleach.clean(
             rendered,
             tags=MARKDOWN_ALLOWED_TAGS,
             attributes=MARKDOWN_ALLOWED_ATTRIBUTES,
@@ -3031,6 +3031,7 @@ class MainWindow(QMainWindow):
             strip=True,
             strip_comments=True,
         )
+        return highlight_code_blocks(cleaned)
     
     @timed("gui.markdown_render")
     def render_preview(self):
