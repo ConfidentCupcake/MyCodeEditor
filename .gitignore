@@ -45,9 +45,6 @@ htmlcov/
 # Wheel output
 *.whl
 
-# Folders
-_timings
-
 # Installation Folders and Files
 BUILD_EXE_README.md
 FIX_STARTUP_ASSETS.md

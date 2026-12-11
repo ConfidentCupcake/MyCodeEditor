@@ -20,9 +20,10 @@ from ui.widgets.code_view import CodeView
 
 
 class LessonScreen(Screen):
-    def __init__(self, game, topic: Topic):
+    def __init__(self, game, topic: Topic, record: bool = True):
         super().__init__(game)
         self.topic = topic
+        self.record = record
         self.cards = list(topic.cards)
         self.index = -1
         self.score = Score()
@@ -52,7 +53,13 @@ class LessonScreen(Screen):
         self.reveal_button = QPushButton("Show answer")
         self.next_button = QPushButton("Continue")
         self.next_button.setAutoDefault(True)  # Enter clicks it while it has focus
-
+        # Recall questions: reveal the passage, then grade yourself
+        self.reveal_button.setAutoDefault(True)
+        self.knew_button = QPushButton("I knew it")
+        self.knew_button.setAutoDefault(True)
+        self.again_button = QPushButton("Not yet")
+        self.again_button.setAutoDefault(True)
+        
         top = QHBoxLayout()
         top.addWidget(heading, 1)
         top.addWidget(self.counter)
@@ -60,6 +67,8 @@ class LessonScreen(Screen):
         buttons.addStretch(1)
         buttons.addWidget(self.reveal_button)
         buttons.addWidget(self.next_button)
+        buttons.addWidget(self.knew_button)
+        buttons.addWidget(self.again_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(60, 30, 60, 30)
         layout.setSpacing(10)
@@ -75,6 +84,8 @@ class LessonScreen(Screen):
         self.answer.submitted.connect(self._submit)
         self.choices.chosen.connect(self._submit)
         self.reveal_button.clicked.connect(self._reveal)
+        self.knew_button.clicked.connect(lambda: self._grade(knew=True))
+        self.again_button.clicked.connect(lambda: self._grade(knew=False))
         self.next_button.clicked.connect(self._next)
         self._next()
 
@@ -91,7 +102,8 @@ class LessonScreen(Screen):
         self.bar.setValue(self.index)
         self.counter.setText(f"{self.index + 1} / {len(self.cards)}")
         self._say("", "")
-        self.reveal_button.hide()
+        for button in (self.reveal_button, self.knew_button, self.again_button):
+            button.hide()
         if card.question is None:
             self._show_card(card)
         else:
