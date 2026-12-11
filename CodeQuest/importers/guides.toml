@@ -1,0 +1,10 @@
+# The pack the guide importer writes, and which guides it reads
+GUIDE_PACK = USER_DIR / "packs" / "editor-guides"
+GUIDES_CONFIG = BASE_DIR / "importers" / "guides.toml"
+GUIDE_TRACK = "guides"
+
+
+def pack_dirs() -> tuple[Path, ...]:
+    """The packs to load now: the guide pack only once the importer has created it."""
+    return PACK_DIRS + ((GUIDE_PACK,) if (GUIDE_PACK / "pack.toml").exists() else ())
+

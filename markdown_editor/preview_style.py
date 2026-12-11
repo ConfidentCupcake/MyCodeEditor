@@ -23,9 +23,9 @@ DEFAULT_PALETTE = {
 PREVIEW_CSS = """
 html { background: var(--bg); }
 body {
-    margin: 0 auto;
-    max-width: 78ch;
-    padding: 2em 2em 4em;
+    margin: 0;
+    max-width: min(100%, 140ch);
+    padding: 1.5em clamp(1em, 4vw, 4em) 4em;
     background: var(--bg);
     color: var(--fg);
     font-family: "Segoe UI", system-ui, --apple-system, "Helvetica Neue", Arial, sans-serif;

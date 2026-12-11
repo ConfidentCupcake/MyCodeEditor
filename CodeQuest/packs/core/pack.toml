@@ -1,0 +1,19 @@
+id = "core"
+title = "Code Quest core"
+version = "0.1.0"
+format = 1
+
+[[tracks]]
+id = "python"
+title = "Python basics"
+order = 1
+
+[[tracks]]
+id = "lexer"
+title = "Lexers"
+order = 4
+
+[[tracks]]
+id = "pyqt"
+title = "PyQt / Qt"
+order = 7
