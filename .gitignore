@@ -46,10 +46,7 @@ htmlcov/
 *.whl
 
 # Folders
-Implementation_Topics
-ImplementationGuides
 _timings
-NewTopics
 
 # Installation Folders and Files
 BUILD_EXE_README.md
